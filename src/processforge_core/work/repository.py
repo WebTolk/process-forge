@@ -16,10 +16,12 @@ from ..database import Database, DatabaseError, SqlSession
 from ..sqlite_storage import quote_identifier
 from .compact_codec import decode_canonical
 from .compact_model import CompactError, JsonValue, ObjectRef
+from .import_artifacts import ArtifactRef
 from .import_bindings import insert_selection
 from .import_continuations import insert_continuations
 from .import_records import insert_records
 from .import_store import (
+    ArtifactProof,
     CatalogImport,
     HandoffProof,
     ImportCheckpoint,
@@ -486,6 +488,9 @@ class SqlWorkRepository:
             insert_continuations(sql, self._binding, source.continuations)
             for pair in source.handoffs:
                 insert(sql, "work_handoff_records", pair.row(self._binding))
+            for group in source.artifacts:
+                for row in group.rows(self._binding):
+                    insert(sql, "work_artifact_refs", row)
             for selection in source.selections:
                 _, _, seq, _ = source.selection_hashes[selection.session_id]
                 insert_selection(sql, self._binding, selection, seq)
@@ -512,6 +517,17 @@ class SqlWorkRepository:
             type(proof) is not HandoffProof
             or proof.binding != self._binding
             or type(proof.handoff_id) is not str
+        ):
+            raise MutationError("mutation_store_mismatch")
+        with self._database.read() as sql:
+            return proof.read(sql, self._state(sql))
+
+    def imported_artifacts(self, proof: ArtifactProof) -> tuple[ArtifactRef, ...]:
+        """Resolve an owner's historical links without accessing their contents."""
+        if (
+            type(proof) is not ArtifactProof
+            or type(proof.owner) not in (RecordProof, HandoffProof)
+            or proof.owner.binding != self._binding
         ):
             raise MutationError("mutation_store_mismatch")
         with self._database.read() as sql:

@@ -92,17 +92,23 @@ def independent_roots(*roots: Path) -> None:
         raise MaintenanceError("workplace_import_overlap")
 
 
-def mapping(raw: bytes) -> JsonObject:
-    """Read one unambiguous YAML mapping without aliases, merges or duplicate keys."""
+def mapping(
+    raw: bytes, *, number_text: dict[tuple[str, ...], str] | None = None
+) -> JsonObject:
+    """Reject ambiguous YAML and optionally retain plain numeric scalar spellings.
+
+    A sequence index occupies one path component, as does each exact mapping
+    key. Keep this side information separate from the checked, typed document.
+    """
     loader = yaml.SafeLoader(raw.decode("utf-8-sig"))
     try:
         root = loader.get_single_node()
         if not isinstance(root, yaml.MappingNode):
             raise ValueError("expected a mapping")
-        pending: list[yaml.Node] = [root]
+        pending: list[tuple[yaml.Node, tuple[str, ...]]] = [(root, ())]
         seen: set[int] = set()
         while pending:
-            node = pending.pop()
+            node, path = pending.pop()
             if id(node) in seen:
                 raise ValueError("unexpected alias")
             seen.add(id(node))
@@ -116,9 +122,19 @@ def mapping(raw: bytes) -> JsonObject:
                     ):
                         raise ValueError("ambiguous key")
                     names.add(key.value)
-                    pending.extend((key, value))
+                    child = (*path, key.value) if number_text is not None else ()
+                    pending.extend(((key, ()), (value, child)))
             elif isinstance(node, yaml.SequenceNode):
-                pending.extend(node.value)
+                for index, value in enumerate(node.value):
+                    child = (*path, str(index)) if number_text is not None else ()
+                    pending.append((value, child))
+            elif (
+                number_text is not None
+                and isinstance(node, yaml.ScalarNode)
+                and node.style is None
+                and node.tag in ("tag:yaml.org,2002:int", "tag:yaml.org,2002:float")
+            ):
+                number_text[path] = node.value
         data = loader.construct_document(root)
         if not isinstance(data, dict):
             raise ValueError("expected a dictionary")

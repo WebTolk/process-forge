@@ -11,10 +11,13 @@ from ..process_execution import (
     TERMINAL_RUN_STATUSES,
     canonical_fingerprint,
 )
+from ..work.artifact_pins import artifact_pins
+from ..work.artifact_references import artifact_references
 from ..work.cancellation_replay import cancellation_result
+from ..work.import_artifacts import ArtifactGroup, ArtifactRef
 from ..work.import_bindings import SessionSelection
 from ..work.import_continuations import ContinuationRecord
-from ..work.import_records import FullRecord
+from ..work.import_records import FullRecord, decode_document
 from ..work.import_store import CatalogImport
 from ..work.mutation_codec import document, encode
 from ..work.mutation_model import (
@@ -123,6 +126,8 @@ class WorkCatalog:
         self.runs: dict[str, JsonObject] = {}
         self.tasks: dict[str, JsonObject] = {}
         self.links: dict[str, JsonObject] = {}
+        self.pins: dict[str, tuple[ArtifactRef, ...]] = {}
+        self.number_text: dict[EntityKey, dict[tuple[str, ...], str]] = {}
         self.edits: list[EntityEdit] = []
         self.members: list[MemberChange] = []
 
@@ -134,6 +139,7 @@ class WorkCatalog:
         self._assignments()
         continuations, selections = self._continuations()
         records: list[FullRecord] = []
+        artifacts: list[ArtifactGroup] = []
         for edit in self.edits:
             key = edit.after.key
             document(
@@ -141,7 +147,23 @@ class WorkCatalog:
             )
             if key.kind != "continuation":
                 source = self.runs if key.kind == "run" else self.tasks
-                records.append(FullRecord.prepare(key, source[key.entity_id]))
+                data = source[key.entity_id]
+                record = FullRecord.prepare(key, data)
+                records.append(record)
+                refs = artifact_references(
+                    key.kind, data, number_text=self.number_text.pop(key)
+                )
+                if key.kind == "assignment":
+                    refs += self.pins.get(key.entity_id, ())
+                artifacts.append(
+                    ArtifactGroup(key.kind, key.entity_id, record.body_hash, refs)
+                )
+        handoffs = prepare_handoffs(self.files, self.runs, self.binding.project_id)
+        for pair in handoffs:
+            refs = artifact_references("handoff", decode_document(pair.body))
+            artifacts.append(
+                ArtifactGroup("handoff", pair.handoff_id, pair.body_hash, refs)
+            )
         return CatalogImport(
             descriptor,
             self.source.fingerprint,
@@ -150,7 +172,8 @@ class WorkCatalog:
             tuple(records),
             continuations,
             selections,
-            prepare_handoffs(self.files, self.runs, self.binding.project_id),
+            handoffs,
+            tuple(artifacts),
         )
 
     def _identity(self) -> None:
@@ -183,7 +206,8 @@ class WorkCatalog:
             if name.endswith(".lock.guard"):
                 continue
             if name.startswith("assignments/"):
-                assignment = mapping(raw)
+                numbers: dict[tuple[str, ...], str] = {}
+                assignment = mapping(raw, number_text=numbers)
                 _version(assignment)
                 task = assignment["id"]
                 _require(valid_identifier(task) and name == f"assignments/{task}.yaml")
@@ -193,13 +217,15 @@ class WorkCatalog:
                     == self.binding.project_id
                 )
                 self.tasks[task] = assignment
+                self.number_text[EntityKey("assignment", task)] = numbers
             elif name.startswith("runs/"):
                 parent = path.parent.name
                 if parent == DIRECTORY:
                     _require(path.name in FILENAMES)
                     execution_json(raw)
                 elif path.name == "run.yaml":
-                    run = mapping(raw)
+                    numbers = {}
+                    run = mapping(raw, number_text=numbers)
                     _version(run)
                     _require(run["id"] == parent and run["status"] in _RUN)
                     _require(
@@ -207,6 +233,7 @@ class WorkCatalog:
                         == self.binding.project_id
                     )
                     self.runs[parent] = run
+                    self.number_text[EntityKey("run", parent)] = numbers
                 elif path.name == "completion-intent.yaml":
                     raise MaintenanceError("work_import_pending_completion")
                 elif path.name.startswith("cancellation-"):
@@ -333,6 +360,7 @@ class WorkCatalog:
         )
         if contract is None:
             raise MaintenanceError("work_import_contract_mismatch")
+        self.pins[task["id"]] = artifact_pins(contract)
         identity = contract["identity"]
         stages = run["process_execution"]["definition"]["stages"]
         _require(
