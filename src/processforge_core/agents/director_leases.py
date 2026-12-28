@@ -135,8 +135,21 @@ class DirectorLeases:
         if type(limit) is not int or limit <= 0:
             raise ValueError("expected a positive batch limit")
         with workplace_state(self._database, self._source) as tx:
-            states = tx.due(now, limit)
-            return tuple(_decode_transition(tx, state)[0] for state in states)
+            return _decode_leases(tx, tx.due(now, limit))
+
+    def read_import(
+        self, tx: WorkplaceState, *, now: int
+    ) -> tuple[tuple[Lease, ...], tuple[Lease, ...]]:
+        """Read all initial issuances and the actual due batch in one snapshot."""
+        if tx.source != self._source:
+            raise ForeignSource()
+        _check_second(now)
+        states = tx.snapshot().states
+        if any(state.revision != 1 for state in states):
+            raise LeaseDenied("expected initial lease revisions")
+        current = _decode_leases(tx, states)
+        due = _decode_leases(tx, tx.due(now, len(states) + 1))
+        return current, due
 
     def grant(
         self,
@@ -392,6 +405,11 @@ def _next_lease(
         expires_at,
         now,
     )
+
+
+def _decode_leases(tx: WorkplaceState, states: tuple[State, ...]) -> tuple[Lease, ...]:
+    """Apply the exact read's transition checks to each selected issuance."""
+    return tuple(_decode_transition(tx, state)[0] for state in states)
 
 
 def _decode_transition(tx: WorkplaceState, state: State) -> tuple[Lease, str]:
