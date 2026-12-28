@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, replace
 from enum import StrEnum
 from pathlib import Path
@@ -110,7 +111,7 @@ class PresenceObservation:
 _Status = Literal["online", "stale", "checked_out"]
 
 
-def _status(due_at: int | None, now: int) -> _Status:
+def presence_status(due_at: int | None, now: int) -> _Status:
     """Evaluate the Ledger's exclusive freshness deadline."""
     if due_at is None:
         return "checked_out"
@@ -228,21 +229,40 @@ class PresenceRepository:
                 if indexed is not None:
                     raise DatabaseError("database_corrupt")
                 return None
-            value = _decode_presence(tx, state)
-            actual_project = value.observation.project_id
+            found = _read_presence(tx, state, now)
+            actual_project = found.observation.project_id
             if indexed is not None and indexed[1] != actual_project:
                 raise DatabaseError("database_corrupt")
             if project_id is not None and project_id != actual_project:
                 return None
+            return found
 
-            return Presence(
-                agent_id,
-                session_id,
-                state.revision,
-                value.effective_observation(),
-                state.due_at,
-                _status(state.due_at, now),
-            )
+    def read_import(
+        self, tx: WorkplaceState, *, now: int
+    ) -> tuple[tuple[Presence, ...], dict[str, Presence | None]]:
+        """Read a reconciled initial stream in key order and resolve its index.
+
+        Every indexed session has an entry. None denotes an ambiguous selector.
+        The caller owns the bound read transaction and the maintenance freeze.
+        """
+        if tx.source != self.source:
+            raise ForeignSource()
+        if type(now) is not int:
+            raise ValueError("invalid presence time")
+        states = tx.snapshot().states
+        if any(state.revision != 1 for state in states):
+            raise DatabaseError("database_corrupt")
+        exact = tuple(_read_presence(tx, state, now) for state in states)
+        remaining = {(item.agent_id, item.session_id): item for item in exact}
+        sessions: dict[str, Presence | None] = {}
+        for agent, session, project in _session_rows(tx, len(states) + 1):
+            match = remaining.pop((agent, session), None)
+            if match is None or match.observation.project_id != project:
+                raise DatabaseError("database_corrupt")
+            sessions[session] = None if session in sessions else match
+        if remaining:
+            raise DatabaseError("database_corrupt")
+        return exact, sessions
 
     def counts(
         self, workplace: Path, *, now: int, limit: int, deadline: float | None = None
@@ -265,7 +285,7 @@ class PresenceRepository:
                 value = _decode_presence(tx, state)
                 if value.observation.confirmed_at > now:
                     raise ValueError("presence observation is in the future")
-                counts[_status(state.due_at, now)] += 1
+                counts[presence_status(state.due_at, now)] += 1
         return counts, complete
 
     def _find_indexed(
@@ -476,6 +496,22 @@ def _decode_presence(tx: WorkplaceState, state: State) -> _PresenceValue:
     return value
 
 
+def _read_presence(tx: WorkplaceState, state: State, now: int) -> Presence:
+    """Use the same validated projection for point and import reads."""
+    if state.key.kind != "presence" or len(state.key.parts) != 2:
+        raise DatabaseError("database_corrupt")
+    agent, session = state.key.parts
+    value = _decode_presence(tx, state)
+    return Presence(
+        agent,
+        session,
+        state.revision,
+        value.effective_observation(),
+        state.due_at,
+        presence_status(state.due_at, now),
+    )
+
+
 def initial_presence(
     source: Source,
     agent_id: str,
@@ -501,17 +537,22 @@ def initial_presence(
     )
 
 
+def _session_rows(
+    tx: WorkplaceState, limit: int
+) -> Iterable[tuple[str, str, str | None]]:
+    """Read the actual session index for this physical binding in one query."""
+    return tx.connection.execute(
+        "SELECT agent_id,session_id,project_id FROM ledger_presence_sessions "
+        "WHERE database_uuid=? AND binding_generation=? LIMIT ?",
+        (tx.source.database_uuid, tx.source.generation, limit),
+    )
+
+
 def import_sessions(
     tx: WorkplaceState, facts: tuple[Fact, ...], *, create: bool
 ) -> bool:
     """Build an empty session index or compare the full imported projection."""
-    binding = (tx.source.database_uuid, tx.source.generation)
-    rows = tx.connection.execute(
-        "SELECT agent_id,session_id,project_id FROM ledger_presence_sessions "
-        "WHERE database_uuid=? AND binding_generation=? LIMIT ?",
-        (*binding, len(facts) + 1),
-    )
-    existing = set(rows)
+    existing = set(_session_rows(tx, len(facts) + 1))
     if create and existing:
         return False
     expected = set()

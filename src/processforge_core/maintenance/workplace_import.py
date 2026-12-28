@@ -27,15 +27,25 @@ from ..agents.presence_repository import (
     PRESENCE_OWNER,
     PRESENCE_SCHEMA,
     PRESENCE_TARGET,
+    AmbiguousPresence,
     PresenceObservation,
     import_sessions,
     initial_presence,
 )
 from ..common.ids import safe_id
-from ..database import Database
+from ..database import Database, DatabaseError
+from ..executions.model import ExecutionError
 from ..runtime.execution_admission import ExecutionAdmission
 from ..runtime.host_registry import HostRegistry
-from ..runtime.state_contracts import Change, Cursor, Source, State
+from ..runtime.state_contracts import (
+    Change,
+    Cursor,
+    CursorExpired,
+    ForeignSource,
+    Source,
+    State,
+)
+from ..runtime.workplace_read import verify_import_reads
 from ..runtime.workplace_state import WorkplaceState, workplace_state
 from .contracts import JsonObject, MaintenanceError, MigrationSafety
 from .execution_migration import _digest, _hash
@@ -489,8 +499,15 @@ def approved_plan(
         # reading any Ledger evidence through SQLite.
         require_offline(documents)
         require_offline(backup)
-        isolated_registry_files(documents, rollback=workplace == documents)
-        isolated_registry_files(backup, rollback=workplace == documents)
+        isolated_registry_files(documents, rollback=True)
+        isolated_registry_files(backup, rollback=True)
+        if workplace != documents:
+            if (
+                type(approval.source) is not Source
+                or type(approval.source.generation) is not int
+            ):
+                raise MaintenanceError("workplace_import_not_admitted")
+            isolated_registry_files(workplace, rollback=True)
         generation = admitted_generation(approval, candidate, origin, rows)
     elif isinstance(approval, WorkplacePermit):
         raise MaintenanceError("workplace_import_not_admitted")
@@ -548,7 +565,9 @@ class WorkplaceImport:
 
     A native import requires a fresh WorkplacePermit independent of the input.
     A flat laboratory export takes MigrationSafety from its trusted verifier.
-    The host must keep all writers stopped through return, including SQL commit.
+    The host must prevent all writers (including old clients) from starting
+    through return. It owns the attempt history outside the restore. After
+    an uncertain outcome only inspect the original plan under fresh admission.
     """
 
     database: Database
@@ -563,29 +582,59 @@ class WorkplaceImport:
     def _root(self) -> Path:
         if self.layout not in ("flat", "workplace"):
             raise MaintenanceError("workplace_import_target_invalid")
+        if self.layout == "workplace" and (
+            type(self.source) is not Source
+            or type(self.source.generation) is not int
+            or not 1 <= self.source.generation < 2**63
+            or type(self.observed_at) is not int
+            or (self.source.owner == OWNER and not -(2**63) <= self.observed_at < 2**63)
+        ):
+            raise MaintenanceError("workplace_import_target_invalid")
         return import_root(
             self.database, self.source, self.observed_at, self.documents, self.backup
         )
 
     @contextmanager
     def _admission(self, root: Path) -> Iterator[None]:
-        if self.layout == "workplace":
-            guard = (
-                lease_admission(self.documents)
-                if self.source.owner == OWNER
-                else nullcontext()
-            )
-            with offline_admission(self.documents, root), guard:
-                yield
-        else:
+        if self.layout == "flat":
             with ExecutionAdmission().workplace(root):
                 yield
+            return
+
+        guard = (
+            lease_admission(self.documents)
+            if self.source.owner == OWNER
+            else nullcontext()
+        )
+        entered = False
+        primary: BaseException | None = None
+        try:
+            with offline_admission(self.documents, root), guard:
+                entered = True
+                try:
+                    yield
+                except BaseException as error:
+                    primary = error
+                    raise
+        except Exception as error:
+            if error is primary:
+                raise
+            if not entered:
+                if isinstance(error, (ExecutionError, OSError)):
+                    raise MaintenanceError("workplace_import_not_admitted") from error
+                raise
+            if primary is not None:
+                primary.add_note(
+                    f"workplace_import_release_failed:{type(error).__name__}"
+                )
+                raise primary
+            raise MaintenanceError("workplace_import_release_failed") from error
 
     def _archive(self, files: dict[str, bytes] | None = None) -> tuple[Archive, Origin]:
         require_offline(self.backup)
         presence = self.source.owner == PRESENCE_OWNER
-        registry = cold_registry(self.documents)
-        backup = cold_registry(self.backup)
+        registry = cold_registry(self.documents, rollback=True)
+        backup = cold_registry(self.backup, rollback=True)
         origin = published_origin(self.documents, self.source.database_uuid)
         records = owner_inventory(
             self.documents, presence=presence, locked=not presence, documents=files
@@ -636,7 +685,7 @@ class WorkplaceImport:
     ) -> AbstractContextManager[WorkplaceState]:
         """Check the target under admission, including after external approval."""
         if self.layout == "workplace":
-            isolated_registry_files(root)
+            isolated_registry_files(root, rollback=True)
         schemas = (PRESENCE_SCHEMA,) if self.source.owner == PRESENCE_OWNER else ()
         return workplace_state(self.database, self.source, write=write, schemas=schemas)
 
@@ -648,15 +697,111 @@ class WorkplaceImport:
                 pass
             return self._prepare(root)
 
-    def apply(self, plan: ImportPlan) -> Cursor:
-        """Require a fresh destination or an exact, intact committed replay."""
-        root = self._root()
-        with self._admission(root):
-            current = self._prepare(root)
-            if plan != current:
-                raise MaintenanceError("workplace_import_plan_changed")
+    def _checked_plan(self, root: Path, plan: ImportPlan) -> ImportPlan:
+        current = self._prepare(root)
+        if plan != current:
+            raise MaintenanceError("workplace_import_plan_changed")
+        # State is a transport value. Its normal equality admits True == 1
+        # and 1.0 == 1. Check the original numeric inputs and sealed identity.
+        if self.layout == "workplace" and (
+            type(plan) is not ImportPlan
+            or type(plan.source) is not Source
+            or type(plan.source.generation) is not int
+            or type(plan.observed_at) is not int
+            or any(
+                type(item) is not ImportRecord
+                or type(item.state) is not State
+                or type(item.state.revision) is not int
+                or (
+                    item.state.due_at is not None and type(item.state.due_at) is not int
+                )
+                for item in plan.manifest
+            )
+            or plan.checkpoint() != current.checkpoint()
+        ):
+            raise MaintenanceError("workplace_import_plan_changed")
+        return current
+
+    def _reconcile_destination(
+        self, tx: WorkplaceState, current: ImportPlan, *, publish: bool
+    ) -> Cursor:
+        # The input limits do not bound an existing destination. Check live
+        # rows before snapshot(), even for an archive-only plan at position zero.
+        if (
+            self.layout == "workplace"
+            and not publish
+            and not tx.matches_initial_rows(len(current.manifest))
+        ):
+            raise MaintenanceError("workplace_import_conflict")
+        return reconcile_import(tx, current, publish=publish)
+
+    def _commit(self, root: Path, current: ImportPlan) -> Cursor:
+        leaving = False
+        try:
             with self._destination(root, write=True) as tx:
                 fresh = tx.matches_initial_rows(0) and not (
                     self.source.owner == OWNER and archive_present(tx.connection)
                 )
-                return reconcile_import(tx, current, publish=fresh)
+                written = self._reconcile_destination(tx, current, publish=fresh)
+                leaving = True
+        except Exception as error:
+            if not leaving or self.layout == "flat":
+                raise
+            # COMMIT and closing its connection share a context boundary.
+            raise MaintenanceError("workplace_import_commit_unconfirmed") from error
+        return written
+
+    def _readback(self, root: Path, current: ImportPlan, reference: Cursor) -> Cursor:
+        """Check the committed cursor or the original recovery plan read-only."""
+        expected = Cursor(current.source, len(current.manifest))
+        try:
+            for workplace in (self.documents, root):
+                require_offline(workplace)
+                if not ExecutionAdmission.held(None, workplace):
+                    raise MaintenanceError("workplace_import_not_admitted")
+            with self._destination(root, write=False) as tx:
+                observed = self._reconcile_destination(tx, current, publish=False)
+                if reference != expected or observed != expected:
+                    raise MaintenanceError("workplace_import_conflict")
+                verify_import_reads(
+                    self.database,
+                    current.source,
+                    tx=tx,
+                    states=tuple(item.state for item in current.manifest),
+                    now=current.observed_at,
+                )
+        except Exception as error:
+            if isinstance(error, MaintenanceError):
+                conflict = error.code.endswith("_conflict")
+            elif isinstance(error, DatabaseError):
+                conflict = error.code in ("database_corrupt", "database_foreign")
+            else:
+                conflict = isinstance(
+                    error,
+                    (AmbiguousPresence, CursorExpired, ForeignSource, LeaseDenied),
+                )
+            if conflict:
+                raise MaintenanceError("workplace_import_readback_conflict") from error
+            raise MaintenanceError("workplace_import_readback_unconfirmed") from error
+        return observed
+
+    def inspect(self, plan: ImportPlan) -> Cursor:
+        """Recover a lost reply. Even an entirely empty restore cannot publish."""
+        if self.layout != "workplace":
+            raise MaintenanceError("workplace_import_target_invalid")
+        root = self._root()
+        with self._admission(root):
+            current = self._checked_plan(root, plan)
+            requested = Cursor(plan.source, len(plan.manifest))
+            observed = self._readback(root, current, requested)
+        return observed
+
+    def apply(self, plan: ImportPlan) -> Cursor:
+        """Publish or check a known replay. Use inspect after an unknown outcome."""
+        root = self._root()
+        with self._admission(root):
+            current = self._checked_plan(root, plan)
+            written = self._commit(root, current)
+            if self.layout == "workplace":
+                self._readback(root, current, written)
+        return written
