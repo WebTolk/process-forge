@@ -396,7 +396,8 @@ class WorkCatalog:
         if name.endswith(".applied.json"):
             _require(name.removesuffix(".applied.json") + ".yaml" in self.files)
             return
-        intent = mapping(self.files[name])
+        numbers: dict[tuple[str, ...], str] = {}
+        intent = mapping(self.files[name], number_text=numbers)
         _version(intent)
         run_id = PurePosixPath(name).parent.name
         task = intent["work"]["assignment_id"]
@@ -419,9 +420,18 @@ class WorkCatalog:
             and _same_pin(previous, assignment)
             and _same_pin(before, run)
             and assignment["status"] == "cancelled"
+            and isinstance(intent["evidence"], list)
             and canonical_fingerprint(assignment["result"])
             == canonical_fingerprint(cancellation_result(intent))
         )
+        # Typed equality fixes the list and its order, but plain YAML paths
+        # such as 42 and 052 can still decode to the same integer.
+        result_numbers = self.number_text[EntityKey("assignment", task)]
+        for index in range(len(intent["evidence"])):
+            _require(
+                numbers.get(("evidence", str(index)))
+                == result_numbers.get(("result", "artifacts", str(index)))
+            )
         # An applied cancellation explicitly publishes the member status
         # and closes a Run with no remaining work.
         _require(

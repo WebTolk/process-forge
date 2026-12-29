@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -17,6 +17,7 @@ from processforge_core.maintenance.work_inventory import inventory
 from processforge_core.work import start_intent
 from processforge_core.work.context import assignment_intent, fingerprint
 from processforge_core.work.context_documents import ContextContractInputs
+from processforge_core.work.import_artifacts import ArtifactRef
 from processforge_core.work.mutation_model import EntityKey
 from processforge_core.work.resources import build_resource_bindings
 from tests.work.test_catalog_import import _published_copies, _write
@@ -24,6 +25,7 @@ from tests.work.test_full_rehearsal import _reopen
 from tests.work.test_work_attempt import _attempt, _host, _records
 
 _Publication = tuple[Path, JsonObject]
+_Cancellation = tuple[Path, Path, Path]
 
 
 @pytest.fixture(scope="module")
@@ -110,18 +112,29 @@ def _reject(
     operation: str,
     capsule: JsonObject | None = None,
 ) -> None:
-    root, _ = publication
+    _reject_import(
+        tmp_path,
+        publication[0],
+        operation,
+        lambda: _seal(publication, capsule),
+        "work_import_contract_mismatch",
+    )
+
+
+def _reject_import(
+    tmp_path: Path, root: Path, operation: str, change: Callable[[], None], code: str
+) -> None:
     if operation == "plan":
         # Even two identical cold copies cannot justify the initial plan.
-        _seal(publication, capsule)
+        change()
     permit = _published_copies(tmp_path, root)
     attempt = _attempt(tmp_path, permit)
     project = ProjectWorkImport(attempt.verify)
     approved = None
     if operation != "plan":
-        # At recheck, require a contract error before a stale-plan error.
+        # At recheck, require the specific refusal before a stale-plan error.
         approved = project.plan()
-        _seal(publication, capsule)
+        change()
         shutil.copytree(root, permit.backup, dirs_exist_ok=True)
     source = inventory(root)
     assert source == inventory(permit.backup)
@@ -136,7 +149,7 @@ def _reject(
         }
 
     before = stores()
-    with pytest.raises(MaintenanceError, match="^work_import_contract_mismatch$"):
+    with pytest.raises(MaintenanceError, match=f"^{code}$"):
         if approved is None:
             project.plan()
         elif operation == "apply":
@@ -236,12 +249,188 @@ def test_capsule_resource_ids_must_be_strings(
     _reject(tmp_path, publication, "plan", capsule)
 
 
+@pytest.mark.parametrize("operation", ["plan", "apply", "start"])
+def test_run_selection_must_match_capsule(
+    tmp_path: Path, publication: _Publication, operation: str
+) -> None:
+    _, start = publication
+    assert "selected_resource_ids" not in start["assignment"]["process_execution"]
+    run = start["run"]["process_execution"]
+    assert "extra" not in run["selected_resource_ids"]
+    run["selected_resource_ids"] = [*run["selected_resource_ids"], "extra"]
+    _reject(tmp_path, publication, operation)
+
+
+def _resource_capsule(
+    publication: _Publication, ids: list[str] | None = None
+) -> JsonObject:
+    root, start = publication
+    capsule = yaml.safe_load(start["capsule_text"])
+    if ids is None:
+        ids = ["052", "52"]
+    start["run"]["process_execution"]["selected_resource_ids"] = ids
+    capsule["process_execution"]["selected_resource_ids"] = ids
+    capsule["context"]["selected_resource_ids"] = ids
+    bindings = build_resource_bindings(root, None, ContextContractInputs(), ids)
+    if len(ids) > 64:
+        assert bindings["status"] == "unavailable"
+        assert bindings["reason"] == "resource_scope_invalid"
+        assert bindings["resources"] == []
+    else:
+        assert [row["id"] for row in bindings["resources"]] == ids
+    capsule["resource_bindings"] = bindings
+    capsule["execution_contract"]["resources"].update(
+        selected_ids=ids, bindings_checksum=fingerprint(bindings)
+    )
+    return capsule
+
+
+@pytest.mark.parametrize("operation", ["plan", "apply", "start"])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("snapshot_id", "ctx-other"), ("snapshot_checksum", fingerprint("other"))],
+)
+def test_capsule_pin_must_identify_the_signed_snapshot(
+    tmp_path: Path, publication: _Publication, operation: str, field: str, value: str
+) -> None:
+    capsule = yaml.safe_load(publication[1]["capsule_text"])
+    capsule["process_execution"][field] = value
+    _reject(tmp_path, publication, operation, capsule)
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "value"),
+    [
+        ("process_execution", "snapshot_id", True),
+        ("process_execution", "snapshot_checksum", None),
+        ("context", "snapshot_id", "ctx-other"),
+        ("capsule", "snapshot_checksum", "0" * 64),
+        ("assignment", "run_id", "other-run"),
+        ("assignment", "id", "other-task"),
+    ],
+)
+def test_inconsistent_capsule_provenance(
+    tmp_path: Path, publication: _Publication, section: str, field: str, value: object
+) -> None:
+    capsule = yaml.safe_load(publication[1]["capsule_text"])
+    capsule[section][field] = value
+    _reject(tmp_path, publication, "plan", capsule)
+
+
+@pytest.mark.parametrize("operation", ["plan", "apply", "start"])
+@pytest.mark.parametrize("version", [99, True, 1.0, "1", None])
+def test_signed_bindings_require_a_supported_version(
+    tmp_path: Path, publication: _Publication, operation: str, version: object
+) -> None:
+    capsule = _resource_capsule(publication)
+    bindings = capsule["resource_bindings"]
+    if version is None:
+        del bindings["schema_version"]
+    else:
+        bindings["schema_version"] = version
+    resources = capsule["execution_contract"]["resources"]
+    resources["bindings_checksum"] = fingerprint(bindings)
+    _reject(tmp_path, publication, operation, capsule)
+
+
+@pytest.mark.parametrize("count", [64, 65])
+def test_archived_selection_survives_the_capture_limit(
+    tmp_path: Path, publication: _Publication, count: int
+) -> None:
+    capsule = _resource_capsule(publication, [f"id-{i:02}" for i in range(count)])
+    _seal(publication, capsule)
+    _replay_publication(tmp_path, publication, via_host=True)
+
+
+@pytest.mark.parametrize(
+    ("count", "change"),
+    [(64, "missing"), (65, "version"), (65, "reason"), (65, "pin"), (65, "duplicate")],
+)
+def test_unavailable_resources_still_require_exact_evidence(
+    tmp_path: Path, publication: _Publication, count: int, change: str
+) -> None:
+    ids = [f"id-{i:02}" for i in range(count)]
+    if change == "duplicate":
+        ids[-1] = ids[0]
+    capsule = _resource_capsule(publication, ids)
+    bindings = capsule["resource_bindings"]
+    if change == "missing":
+        del capsule["resource_bindings"]
+    elif change == "version":
+        bindings["schema_version"] = True
+    elif change == "reason":
+        del bindings["reason"]
+    elif change == "pin":
+        capsule["process_execution"]["selected_resource_ids"] = ids[:-1]
+    resources = capsule["execution_contract"]["resources"]
+    resources["bindings_checksum"] = fingerprint(capsule.get("resource_bindings"))
+    _reject(tmp_path, publication, "plan", capsule)
+
+
+def test_previous_snapshot_remains_pinned_after_refresh(
+    tmp_path: Path, publication: _Publication
+) -> None:
+    root, start = publication
+    capsule = yaml.safe_load(start["capsule_text"])
+    current = root / ".pf/contexts/project-context.snapshot.yaml"
+    snapshot = capsule["context_snapshot"]
+    archive = current.parent / "project-context.snapshots" / f"{snapshot['id']}.yaml"
+    original = archive.read_bytes()
+    assert original == current.read_bytes()
+    digest = hashlib.sha256(original).hexdigest()
+    assert snapshot["sha256"] == "sha256:" + digest
+    capsule["capsule"]["snapshot_checksum"] = digest
+    del capsule["context"]["snapshot_id"]
+    _seal(publication, capsule)
+    _write(current, snapshot={"id": "new-generation"})
+    _replay_publication(tmp_path, publication, via_host=True)
+    assert archive.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    ("owner", "ids"),
+    [
+        ("run", ["052", "52", "052"]),
+        ("capsule", ["052", "52", "52"]),
+        ("capsule", ["052", "other"]),
+        ("capsule", ["052", 52]),
+        ("capsule", None),
+    ],
+    ids=["run-duplicate", "capsule-duplicate", "different", "non-string", "null"],
+)
+def test_invalid_resource_pin(
+    tmp_path: Path, publication: _Publication, owner: str, ids: object
+) -> None:
+    capsule = _resource_capsule(publication)
+    target = publication[1]["run"] if owner == "run" else capsule
+    target["process_execution"]["selected_resource_ids"] = ids
+    _reject(tmp_path, publication, "plan", capsule)
+
+
+@pytest.mark.parametrize("change", ["different", "duplicate", "null"])
+def test_signed_bindings_must_match_selection(
+    tmp_path: Path, publication: _Publication, change: str
+) -> None:
+    capsule = _resource_capsule(publication)
+    bindings = capsule["resource_bindings"]
+    rows = bindings["resources"]
+    if change == "different":
+        rows[0]["id"] = "other"
+    elif change == "duplicate":
+        rows.append(rows[0].copy())
+    else:
+        bindings["resources"] = None
+    resources = capsule["execution_contract"]["resources"]
+    resources["bindings_checksum"] = fingerprint(bindings)
+    _reject(tmp_path, publication, "plan", capsule)
+
+
 @pytest.mark.parametrize("via_host", [False, True])
 def test_overlap_diagnostics_and_optional_pin_ids_allow_replay(
     tmp_path: Path, publication: _Publication, via_host: bool
 ) -> None:
-    root, start = publication
-    capsule = yaml.safe_load(start["capsule_text"])
+    _, start = publication
+    capsule = _resource_capsule(publication)
     contract = capsule["execution_contract"]
     assert "overlap_check" not in contract["assignment_intent"]["scope"]["non_overlap"]
     for view in (capsule, contract):
@@ -254,21 +443,40 @@ def test_overlap_diagnostics_and_optional_pin_ids_allow_replay(
     assert run["process_id"] in run["allowed_processes"]
     task["allowed_processes"] = run["allowed_processes"]
     start["assignment"].setdefault("parameters", {})["diagnostics"] = True
-    ids = ["052", "52"]
-    run["selected_resource_ids"] = ids
-    capsule["process_execution"]["selected_resource_ids"] = ids
-    capsule["context"]["selected_resource_ids"] = ids
-    bindings = build_resource_bindings(root, None, ContextContractInputs(), ids)
-    capsule["resource_bindings"] = bindings
-    contract["resources"].update(
-        selected_ids=ids, bindings_checksum=fingerprint(bindings)
-    )
     if via_host:
-        task["selected_resource_ids"] = ids
+        task["selected_resource_ids"] = run["selected_resource_ids"]
     else:
         assert "selected_resource_ids" not in task
     _seal(publication, capsule)
+    _replay_publication(tmp_path, publication, via_host)
 
+
+@pytest.mark.parametrize("order", ["declaration", "bindings", "omitted"])
+def test_legacy_resource_pins_allow_replay(
+    tmp_path: Path, publication: _Publication, order: str
+) -> None:
+    capsule = _resource_capsule(publication)
+    run = publication[1]["run"]["process_execution"]
+    if order == "omitted":
+        del run["selected_resource_ids"]
+        del capsule["process_execution"]["selected_resource_ids"]
+    else:
+        run["selected_resource_ids"] = ["52", "052"]
+        if order == "declaration":
+            capsule["process_execution"]["selected_resource_ids"] = ["52", "052"]
+        else:
+            bindings = capsule["resource_bindings"]
+            bindings["resources"].reverse()
+            resources = capsule["execution_contract"]["resources"]
+            resources["bindings_checksum"] = fingerprint(bindings)
+    _seal(publication, capsule)
+    _replay_publication(tmp_path, publication, via_host=True)
+
+
+def _replay_publication(
+    tmp_path: Path, publication: _Publication, via_host: bool
+) -> None:
+    root, start = publication
     permit = _published_copies(tmp_path, root)
     project = ProjectWorkImport(lambda: permit)
     plan = project.plan()
@@ -291,19 +499,17 @@ def test_overlap_diagnostics_and_optional_pin_ids_allow_replay(
         assert fingerprint(stored) == fingerprint(start[key.kind])
 
 
-def test_cancellation_result_keeps_evidence_types(tmp_path: Path) -> None:
-    """A plain numeric artifact path cannot also stand for a boolean."""
+@pytest.fixture(scope="module")
+def cancelled() -> Iterator[tuple[Path, str, str]]:
     import processforge as core
     from process_execution_smoke_support import fixture
 
     from processforge_core.agents.process_events import ProcessEventRecorder
-    from processforge_core.process_execution import canonical_fingerprint
-    from processforge_core.work.cancellation_replay import cancellation_result
     from processforge_core.work.continuation import ContinuationService
 
-    project = tmp_path / "source"
     with fixture() as (workplace, original, started):
-        (original / "1").write_bytes(b"evidence")
+        for name in ("1", "42", "052", "proof.md"):
+            (original / name).write_bytes(name.encode())
         service = ContinuationService(
             original, workplace, core, events=ProcessEventRecorder()
         )
@@ -318,25 +524,123 @@ def test_cancellation_result_keeps_evidence_types(tmp_path: Path) -> None:
             apply=True,
         )
         assert result["action"] == "cancelled"
-        shutil.copytree(original, project)
+        yield original, started["run_id"], task
 
-    folder = project / ".pf/runs" / started["run_id"]
+
+@pytest.fixture
+def cancellation(tmp_path: Path, cancelled: tuple[Path, str, str]) -> _Cancellation:
+    original, run_id, task = cancelled
+    project = tmp_path / "source"
+    shutil.copytree(original, project)
+    folder = project / ".pf/runs" / run_id
     path = folder / f"cancellation-{task}.yaml"
     assignment = project / ".pf/assignments" / f"{task}.yaml"
+    return project, path, assignment
+
+
+def _cancellation_evidence(
+    cancellation: _Cancellation, evidence: str
+) -> Callable[[str], None]:
+    """Seal the parsed intent and allow changing only the result's YAML list."""
+    from processforge_core.process_execution import canonical_fingerprint
+    from processforge_core.work.cancellation_replay import cancellation_result
+
+    _, path, assignment = cancellation
     intent = yaml.safe_load(path.read_bytes())
     current = yaml.safe_load(assignment.read_bytes())
     assert current["result"] == cancellation_result(intent)
     intent.pop("checksum")
-    intent["evidence"] = [True]
+    intent["evidence"] = yaml.safe_load(evidence)
     intent["checksum"] = canonical_fingerprint(intent)
-    current["result"]["artifacts"] = [1]
-    assert current["result"] == cancellation_result(intent)
-    _write(assignment, **current)
-    _write(path, **intent)
+    # Insert literal YAML into these two slots only. A dump would lose 052.
+    intent["evidence"] = current["result"]["artifacts"] = "__paths__"
+    raw_intent = json.dumps(intent).replace('"__paths__"', evidence)
+    path.write_text(raw_intent, encoding="utf-8")
     path.with_suffix(".applied.json").write_text(
         json.dumps({"status": "applied", "checksum": intent["checksum"]}),
         encoding="utf-8",
     )
+    saved = yaml.safe_load(path.read_bytes())
+    checksum = saved.pop("checksum")
+    assert checksum == canonical_fingerprint(saved)
+    expected = cancellation_result(saved)
+
+    def publish(artifacts: str) -> None:
+        raw = json.dumps(current).replace('"__paths__"', artifacts)
+        assignment.write_text(raw, encoding="utf-8")
+        assert yaml.safe_load(assignment.read_bytes())["result"] == expected
+
+    publish(evidence)
+    return publish
+
+
+def test_cancellation_result_keeps_evidence_types(
+    tmp_path: Path, cancellation: _Cancellation
+) -> None:
+    """A plain numeric artifact path cannot also stand for a boolean."""
+    project, _, _ = cancellation
+    publish = _cancellation_evidence(cancellation, "[true]")
+    publish("[1]")
     permit = _published_copies(tmp_path, project)
     with pytest.raises(MaintenanceError, match="^work_import_invalid_catalog$"):
         ProjectWorkImport(lambda: permit).plan()
+
+
+@pytest.mark.parametrize(
+    ("operation", "evidence", "artifacts"),
+    [
+        ("plan", "[42]", "[052]"),
+        ("plan", "[052]", "[42]"),
+        ("apply", "[42, 052]", "[052, 42]"),
+        ("start", "[42, 052]", "[42, 42]"),
+    ],
+    ids=["decimal", "octal", "swap-on-apply", "second-on-start"],
+)
+def test_cancellation_rejects_another_numeric_path(
+    tmp_path: Path,
+    cancellation: _Cancellation,
+    operation: str,
+    evidence: str,
+    artifacts: str,
+) -> None:
+    parsed = yaml.safe_load(evidence)
+    assert fingerprint(parsed) == fingerprint(yaml.safe_load(artifacts))
+    publish = _cancellation_evidence(cancellation, evidence)
+    _reject_import(
+        tmp_path,
+        cancellation[0],
+        operation,
+        lambda: publish(artifacts),
+        "work_import_invalid_catalog",
+    )
+
+
+@pytest.mark.parametrize(
+    ("evidence", "paths"),
+    [
+        ("[42, 052, 42]", ["42", "052", "42"]),
+        ('["052", "proof.md"]', ["052", "proof.md"]),
+        ("[]", []),
+    ],
+    ids=["numeric", "strings", "empty"],
+)
+def test_cancellation_replays_exact_paths(
+    tmp_path: Path, cancellation: _Cancellation, evidence: str, paths: list[str]
+) -> None:
+    _cancellation_evidence(cancellation, evidence)
+    root, _, assignment = cancellation
+    permit = _published_copies(tmp_path, root)
+    attempt = _attempt(tmp_path, permit)
+    project = ProjectWorkImport(attempt.verify)
+    plan = project.plan()
+    receipt = attempt.start(plan)
+    assert attempt.recover(plan) == project.inspect(plan) == receipt
+    repo = _reopen(permit)
+    task = assignment.stem
+    refs = repo.imported_artifacts(receipt.artifact_proof("assignment", task))
+    assert [ref for ref in refs if ref.slot.startswith("/result/artifacts/")] == [
+        ArtifactRef(f"/result/artifacts/{i}", path) for i, path in enumerate(paths)
+    ]
+    body = repo.imported_record(receipt.proof(EntityKey("assignment", task)))
+    parsed = yaml.safe_load(evidence)
+    assert fingerprint(body["result"]["artifacts"]) == fingerprint(parsed)
