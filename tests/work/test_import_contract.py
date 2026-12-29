@@ -20,7 +20,7 @@ from processforge_core.work.context_documents import ContextContractInputs
 from processforge_core.work.import_artifacts import ArtifactRef
 from processforge_core.work.mutation_model import EntityKey
 from processforge_core.work.resources import build_resource_bindings
-from tests.work.test_catalog_import import _published_copies, _write
+from tests.work.test_catalog_import import _kit, _published_copies, _write
 from tests.work.test_full_rehearsal import _reopen
 from tests.work.test_work_attempt import _attempt, _host, _records
 
@@ -131,9 +131,15 @@ def _reject_import(
     attempt = _attempt(tmp_path, permit)
     project = ProjectWorkImport(attempt.verify)
     approved = None
+    expected_records: list[tuple[object, ...]] = []
     if operation != "plan":
         # At recheck, require the specific refusal before a stale-plan error.
         approved = project.plan()
+        if operation == "recover":
+            receipt = attempt.start(approved)
+            expected_records = _records(attempt.host)
+            (row,) = expected_records
+            assert row[-1] == receipt.verification_hash
         change()
         shutil.copytree(root, permit.backup, dirs_exist_ok=True)
     source = inventory(root)
@@ -154,10 +160,12 @@ def _reject_import(
             project.plan()
         elif operation == "apply":
             project.apply(approved)
+        elif operation == "recover":
+            attempt.recover(approved)
         else:
             attempt.start(approved)
     assert stores() == before
-    assert _records(_host(office)) == []
+    assert _records(_host(office)) == expected_records
     assert inventory(root) == inventory(permit.backup) == source
 
 
@@ -221,22 +229,125 @@ def test_signed_output_flag_must_match_assignment_intent(
     _reject(tmp_path, publication, "plan", capsule)
 
 
-def test_signed_workspace_access_must_match_normalized_intent(
-    tmp_path: Path, publication: _Publication
-) -> None:
-    """A legacy alias normalizes to the same list, including nested types."""
+def _tool_ref_capsule(publication: _Publication) -> JsonObject:
     _, start = publication
     capsule = yaml.safe_load(start["capsule_text"])
     contract = capsule["execution_contract"]
     intent = contract["assignment_intent"]
-    tools = [{"id": "reader", "optional": True}]
-    start["assignment"]["workspace_access"] = {"tool_refs": tools}
-    intent["workspace_access"]["tools"] = tools
+    tool = {"id": "reader", "optional": True}
+    start["assignment"]["workspace_access"] = {"tool_refs": [tool]}
+    for view in (capsule, contract, intent):
+        view["workspace_access"]["tools"] = [tool.copy()]
     contract["assignment_intent_checksum"] = fingerprint(intent)
+    return capsule
+
+
+def test_signed_workspace_access_must_match_normalized_intent(
+    tmp_path: Path, publication: _Publication
+) -> None:
+    """A legacy alias normalizes to the same list, including nested types."""
+    capsule = _tool_ref_capsule(publication)
+    contract = capsule["execution_contract"]
+    intent = contract["assignment_intent"]
     for view in (capsule, contract):
         view["workspace_access"]["tools"] = [{"id": "reader", "optional": 1}]
     assert contract["workspace_access"] == intent["workspace_access"]
     _reject(tmp_path, publication, "plan", capsule)
+
+
+@pytest.mark.parametrize("operation", ["plan", "apply", "start", "recover"])
+@pytest.mark.parametrize("missing", ["assignment", "id", "run_id"])
+def test_capsule_requires_explicit_assignment_identity(
+    tmp_path: Path, publication: _Publication, operation: str, missing: str
+) -> None:
+    capsule = yaml.safe_load(publication[1]["capsule_text"])
+    if missing == "assignment":
+        del capsule["assignment"]
+    else:
+        del capsule["assignment"][missing]
+    _reject(tmp_path, publication, operation, capsule)
+
+
+@pytest.mark.parametrize("operation", ["plan", "apply", "start", "recover"])
+@pytest.mark.parametrize("change", ["tools", "nested-type"])
+def test_capsule_access_must_match_signed_request(
+    tmp_path: Path, publication: _Publication, operation: str, change: str
+) -> None:
+    if change == "tools":
+        capsule = yaml.safe_load(publication[1]["capsule_text"])
+        capsule["workspace_access"]["tools"] = ["different"]
+    else:
+        capsule = _tool_ref_capsule(publication)
+        access = capsule["workspace_access"]
+        access["tools"][0]["optional"] = 1
+        signed = capsule["execution_contract"]["workspace_access"]
+        assert access == signed
+        assert fingerprint(access) != fingerprint(signed)
+    _reject(tmp_path, publication, operation, capsule)
+
+
+@pytest.mark.parametrize("change", ["null", "duplicate", "output-type"])
+def test_inconsistent_capsule_copies(
+    tmp_path: Path, publication: _Publication, change: str
+) -> None:
+    capsule = _tool_ref_capsule(publication)
+    if change == "null":
+        capsule["workspace_access"] = None
+    elif change == "duplicate":
+        capsule["workspace_access"]["tools"] *= 2
+    else:
+        capsule["outputs"]["required_outputs"][0]["required"] = 1
+    _reject(tmp_path, publication, "plan", capsule)
+
+
+@pytest.mark.parametrize("owner", ["assignment", "capsule"])
+def test_context_id_must_match_work_state(
+    tmp_path: Path, publication: _Publication, owner: str
+) -> None:
+    _, start = publication
+    capsule = yaml.safe_load(start["capsule_text"])
+    if owner == "assignment":
+        start["assignment"]["context_id"] = "other-capsule"
+    else:
+        capsule["capsule"]["id"] = "other-capsule"
+        capsule["execution_contract"]["identity"]["context_id"] = "other-capsule"
+    _reject(tmp_path, publication, "plan", capsule)
+
+
+@pytest.mark.parametrize("case", ["exact", "exact-alias", "access-missing", "legacy"])
+def test_published_capsule_replays_on_host(
+    tmp_path: Path, publication: _Publication, case: str
+) -> None:
+    if case in ("exact-alias", "legacy"):
+        capsule = _tool_ref_capsule(publication)
+    else:
+        capsule = yaml.safe_load(publication[1]["capsule_text"])
+    if case == "access-missing":
+        del capsule["workspace_access"]
+    elif case == "legacy":
+        access = publication[1]["assignment"]["workspace_access"]
+        access["tools"] = access["tool_refs"]
+        publication[1]["assignment"]["context_id"] = capsule["capsule"]["id"]
+        del capsule["assignment"]["path"]
+        del capsule["outputs"]
+    _seal(publication, capsule)
+    _replay_publication(tmp_path, publication, via_host=True)
+
+
+def test_unpinned_worker_capsule_remains_file_only(tmp_path: Path) -> None:
+    permit = _kit(tmp_path)
+    for root in (permit.project, permit.backup):
+        _write(
+            root / ".pf/contexts/assignment-capsules/task.capsule.yaml",
+            capsule={"assignment_id": "task"},
+        )
+    attempt = _attempt(tmp_path, permit)
+    project = ProjectWorkImport(attempt.verify)
+    plan = project.plan()
+    receipt = attempt.start(plan)
+    assert attempt.recover(plan) == project.inspect(plan) == receipt
+    proof = receipt.proof(EntityKey("assignment", "task"))
+    assert "process_execution" not in _reopen(permit).imported_record(proof)
 
 
 def test_capsule_resource_ids_must_be_strings(
@@ -307,6 +418,7 @@ def test_capsule_pin_must_identify_the_signed_snapshot(
         ("capsule", "snapshot_checksum", "0" * 64),
         ("assignment", "run_id", "other-run"),
         ("assignment", "id", "other-task"),
+        ("assignment", "path", ".pf/assignments/other-task.yaml"),
     ],
 )
 def test_inconsistent_capsule_provenance(

@@ -85,16 +85,54 @@ def _matches_resources(run_pin: JsonObject, capsule: JsonObject) -> bool:
     )
 
 
-def _matches_intent(contract: JsonObject) -> bool:
-    """Compare the typed declarations against the already verified intent."""
+def _matches_assignment(
+    assignment: JsonObject, capsule: JsonObject, assignment_path: str
+) -> bool:
+    """Bind the prepared subject to the same selectors returned by Work state."""
+    task = assignment["id"]
+    context_id = f"{task}-capsule"
+    subject = capsule.get("assignment")
+    header = capsule["capsule"]
+    return (
+        isinstance(subject, dict)
+        and subject.get("id") == task
+        and subject.get("run_id") == assignment["run_id"]
+        and ("path" not in subject or subject["path"] == assignment_path)
+        and header.get("id") == context_id
+        and ("context_id" not in assignment or assignment["context_id"] == context_id)
+        and header.get("assignment_id") == task
+        and header.get("assignment_path") == assignment_path
+        and header.get("immutable") is True
+        and header.get("worker_may_rebuild_context") is False
+    )
+
+
+def _matches_intent(capsule: JsonObject) -> bool:
+    """Compare published declarations against the already verified intent."""
+    contract = capsule["execution_contract"]
     intent = contract["assignment_intent"]
+    if capsule.get("scope") != contract["scope"] or fingerprint(
+        capsule["scope"]
+    ) != fingerprint(contract["scope"]):
+        return False
     # As in assignment_intent, only the signed overlap diagnostic is advisory.
     scope = deepcopy(contract["scope"])
     scope["non_overlap"].pop("overlap_check", None)
-    return fingerprint(scope) == fingerprint(intent["scope"]) and all(
-        fingerprint(contract[field]) == fingerprint(intent[field])
-        for field in ("outputs", "workspace_access")
-    )
+    if fingerprint(scope) != fingerprint(intent["scope"]):
+        return False
+
+    # The assignment normalizer already handled aliases such as tool_refs.
+    # Older envelopes may omit these copies. Never normalize away a difference.
+    for field in ("outputs", "workspace_access"):
+        signed = contract[field]
+        digest = fingerprint(signed)
+        if fingerprint(intent[field]) != digest:
+            return False
+        if field in capsule and (
+            capsule[field] != signed or fingerprint(capsule[field]) != digest
+        ):
+            return False
+    return True
 
 
 def frozen_contract(
@@ -114,27 +152,18 @@ def frozen_contract(
     if not valid_identifier(task) or not valid_identifier(run["id"]):
         return None
     process = assignment["process"]
-    assignment_path = project / ".pf/assignments" / f"{task}.yaml"
+    assignment_path = f".pf/assignments/{task}.yaml"
     context = f".pf/contexts/assignment-capsules/{task}.capsule.yaml"
     pin = assignment["process_execution"]
     run_pin = run["process_execution"]
-    identity = capsule["capsule"]
-    subject = capsule.get("assignment", {})
     if (
         assignment["run_id"] != run["id"]
+        or not _matches_assignment(assignment, capsule, assignment_path)
         or pin["process_id"] != process
         or pin["assignment_capsule"] != context
         or checksum != pin["assignment_capsule_checksum"]
         or fingerprint({key: run_pin[key] for key in pin}) != fingerprint(pin)
         or run_pin["process_fingerprint"] != fingerprint(run_pin["definition"])
-        or not isinstance(subject, dict)
-        or subject.get("id", task) != task
-        or subject.get("run_id", run["id"]) != run["id"]
-        or identity["assignment_id"] != task
-        or identity["assignment_path"]
-        != assignment_path.relative_to(project).as_posix()
-        or identity["immutable"] is not True
-        or identity["worker_may_rebuild_context"] is not False
     ):
         return None
     # The assignment may omit optional Run fields. Even matching lists must
@@ -144,7 +173,7 @@ def frozen_contract(
             return None
     validation = validate_execution_contract(
         project,
-        assignment_path,
+        project / assignment_path,
         assignment,
         capsule,
         ContextContractInputs(),
@@ -164,9 +193,7 @@ def frozen_contract(
         or contract["snapshot"]
         != {"id": pin["snapshot_id"], "checksum": pin["snapshot_checksum"]}
         or not _matches_pin(run_pin, capsule)
-        or capsule["scope"] != contract["scope"]
-        or fingerprint(capsule["scope"]) != fingerprint(contract["scope"])
-        or not _matches_intent(contract)
+        or not _matches_intent(capsule)
         or not _matches_resources(run_pin, capsule)
     ):
         return None
