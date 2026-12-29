@@ -146,6 +146,19 @@ failure does not revive a process; semantic refusal never means accepted output.
 Later receipts and collection do not reorder history. Evidence for an old attempt
 may update only its exact key, never the latest attempt by inference.
 
+For SQL workers, the caller authenticates the receipt bytes before
+[`ExecutionService.observe`](../../src/processforge_core/executions/service.py)
+checks the returned attempt, launch token and process, including on replay.
+The repository still decides sequence and checksum conflicts.
+
+`ExecutionService.record_collection` checks the saved attempt and its full
+payload before recording a result for a completed worker. A semantic refusal
+leaves the attempt eligible for explicit collection or failure. A successful
+retry preserves the recorded reason. Repeating the same result leaves the
+revision unchanged. If a concurrent write changes the revision, the service
+reads the same attempt again and accepts only a matching result. Manual collection and
+[Work acceptance](prepared-input.md) remain separate.
+
 ## Repository and read guarantees
 
 Mutations compare generation and expected revision. Receipts are admitted by exact

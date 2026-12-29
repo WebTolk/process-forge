@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime
+from typing import Literal
 
 from .model import ExecutionError, ExecutionObservation, ExecutionRecord
 from .ports import ExecutionRepository
@@ -115,9 +116,129 @@ class ExecutionService:
         generation: int,
     ) -> ExecutionRecord:
         """Apply validated exact-attempt evidence through repository CAS."""
-        return self.repository.apply_observation(
+        if type(expected_revision) is not int or expected_revision < 1:
+            raise ExecutionError("stale_revision")
+        record = self.repository.apply_observation(
             observation, expected_revision=expected_revision, generation=generation
         )
+        # V1 can return an admitted receipt before CAS and apply_evidence.
+        # Keep its sequence/checksum decision, but verify the returned owner.
+        if (
+            record.key != observation.key
+            or record.launch_token != observation.launch_token
+            or record.process != observation.process
+        ):
+            raise ExecutionError("execution_identity_conflict")
+        return record
+
+    def _collection_snapshot(self, expected: ExecutionRecord) -> ExecutionRecord:
+        current = self.repository.load(expected.key)
+        if (
+            current is None
+            or current.key != expected.key
+            or current.launch_token != expected.launch_token
+            or current.process != expected.process
+        ):
+            raise ExecutionError("execution_identity_conflict")
+        if current.generation != expected.generation:
+            raise ExecutionError("stale_generation")
+        if current.revision < expected.revision:
+            raise ExecutionError("stale_revision")
+        # Projection acknowledgement alone does not advance the attempt.
+        # Compare canonical JSON as text to retain types in unknown extensions.
+        if current.revision == expected.revision and current != replace(
+            expected, projected_revision=current.projected_revision
+        ):
+            raise ExecutionError("execution_identity_conflict")
+        return current
+
+    def record_collection(
+        self,
+        expected: ExecutionRecord,
+        collection: Literal["collected", "failed", "refused"],
+        *,
+        failure_reason: str | None = None,
+    ) -> ExecutionRecord:
+        """Record one checked worker result, independently of Work acceptance."""
+        current = self._collection_snapshot(expected)
+        if expected.phase != "absent" or expected.outcome != "completed":
+            raise ExecutionError("execution_activity_unknown")
+        if collection not in ("collected", "failed", "refused"):
+            raise ValueError("invalid collection")
+        if expected.collection not in ("pending", "refused", collection):
+            raise ExecutionError("receipt_conflict")
+        imported = (
+            expected.revision == 1
+            and expected.launch_token is None
+            and expected.process is None
+        )
+        if (
+            imported
+            and current.revision == expected.revision
+            and expected.collection == collection == "collected"
+            and failure_reason is None
+        ):
+            # The snapshot already matched the entire V1 result except its ack.
+            # Projecting it would erase the original activity reason.
+            original = compatibility_payload(current.payload_json, current.key)
+            if (
+                original["status"] != current.outcome
+                or canonical_json(original) != current.payload_json
+            ):
+                raise ExecutionError("receipt_conflict")
+            return self._confirm_replay(current)
+
+        payload = self.payload(expected)
+        if current.revision != expected.revision:
+            source = payload
+            # V1 imports retain the original DTO until the first write. Restore
+            # only the reason resolved by projection when checking that input.
+            if imported and expected.collection == "pending":
+                original = compatibility_payload(expected.payload_json, expected.key)
+                source = dict(payload, failure_reason=original["failure_reason"])
+            if canonical_json(source) != expected.payload_json:
+                raise ExecutionError("execution_identity_conflict")
+        if failure_reason is not None:
+            if collection == "collected" or type(failure_reason) is not str:
+                raise ExecutionError("receipt_conflict")
+            payload["failure_reason"] = failure_reason
+        payload_json = canonical_json(payload)
+        if current.revision == expected.revision and current.collection != collection:
+            try:
+                return self.repository.record_collection(
+                    expected.key,
+                    collection,
+                    payload_json,
+                    expected_revision=expected.revision,
+                    generation=expected.generation,
+                )
+            except ExecutionError as exc:
+                if exc.code != "stale_revision":
+                    raise
+                current = self._collection_snapshot(expected)
+
+        # Only the exact projected result can confirm a replay or a lost CAS.
+        if current.collection != collection:
+            raise ExecutionError("stale_revision")
+        result = replace(
+            expected,
+            collection=collection,
+            payload_json=payload_json,
+            revision=current.revision,
+            projected_revision=current.projected_revision,
+        )
+        if current != with_projection(result):
+            raise ExecutionError("receipt_conflict")
+        return self._confirm_replay(current)
+
+    def _confirm_replay(self, current: ExecutionRecord) -> ExecutionRecord:
+        # A read-only replay skips the repository's write-time generation check.
+        state = self.repository.readiness()
+        if not state.ready:
+            raise ExecutionError(state.reason or "execution_storage_not_ready")
+        if state.generation != current.generation:
+            raise ExecutionError("stale_generation")
+        return current
 
     def payload(self, record: ExecutionRecord) -> dict[str, object]:
         """Produce the existing public status DTO without storage bookkeeping."""

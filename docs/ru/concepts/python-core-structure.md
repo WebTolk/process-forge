@@ -208,6 +208,7 @@ Work-импорты на текущем dev-этапе не сохраняютс
 | `src/processforge_core/work/outputs.py` | WorkOutputPolicy: прежние пути выходов/отчётов, waiver, проверки required outputs и verification fingerprint. |
 | `src/processforge_core/project/detection.py` | ProjectDetectionService: актуальный общий список файлов и прежние правила обнаружения платформы. |
 | `src/processforge_core/runtime/environment.py` | WorkerEnvironmentPolicy: placeholders, сохраняемое явное окружение и наследование только при запуске. |
+| `src/processforge_core/executions/service.py` | ExecutionService проверяет принадлежность квитанций исполнителю и [сбор результата конкретной попытки](execution-storage.md), включая повтор после конфликта ревизий. |
 | `src/processforge_core/maintenance/schema_checks.py` | UpdateSchemaChecks: существующее подмножество JSON Schema и актуальное чтение схем с явным корнем дистрибутива. |
 | `src/processforge_core/work/paths.py` | WorkPaths: прежние пути Run, Assignment, артефактов, handoff и worker attempt с различной нормализацией ID. |
 | `src/processforge_core/runtime/command.py` | WorkerCommandBuilder: прежняя проекция sandbox и сборка команды через конкретные политики Core. |

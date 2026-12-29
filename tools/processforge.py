@@ -15695,8 +15695,8 @@ def _publish_sql_locked(
     except OSError:
         return False
     return ExecutionProjection(
-        repository, lambda *_: contextlib.nullcontext()
-    )._publish_locked(run_id, task_id, destination)
+        repository, partial(worker_run_lifecycle_lock, project_root)
+    ).publish(run_id, task_id, destination)
 
 
 def _read_sql_receipt(
@@ -15948,12 +15948,14 @@ def _observe_sql_locked(
         canonical_json,
         projected_payload,
     )
+    from processforge_core.executions.service import ExecutionService
     from processforge_core.history.output import archive_attempt
     from processforge_core.history.store import History
 
     token = record.launch_token
     if token is None:
         return record
+    service = ExecutionService(repository)
     payload = projected_payload(record)
     attempt_root = (project_root / str(payload["heartbeat_path"])).parent
     # Root exit admission can temporarily project stopping as unresolved. Keep
@@ -15979,7 +15981,7 @@ def _observe_sql_locked(
             project_root, attempt_root / (name + ".json"), record, name
         )
         if observation is not None:
-            record = repository.apply_observation(
+            record = service.observe(
                 observation,
                 expected_revision=record.revision,
                 generation=record.generation,
@@ -16063,7 +16065,7 @@ def _observe_sql_locked(
                 project_root, attempt_root / (name + ".json"), record, name
             )
             if final_receipt is not None:
-                record = repository.apply_observation(
+                record = service.observe(
                     final_receipt,
                     expected_revision=record.revision,
                     generation=record.generation,
@@ -16102,7 +16104,7 @@ def _observe_sql_locked(
             record.key.task_id,
             record.key.attempt,
         )
-        record = repository.apply_observation(
+        record = service.observe(
             observation, expected_revision=record.revision, generation=record.generation
         )
     _publish_sql_locked(project_root, repository, record.key.run_id, record.key.task_id)
@@ -16116,10 +16118,7 @@ def _sql_collection_locked(
     result: Literal["collected", "failed", "refused"],
     reason: str | None = None,
 ) -> ExecutionRecord:
-    from processforge_core.executions.projection import (
-        canonical_json,
-        projected_payload,
-    )
+    from processforge_core.executions.service import ExecutionService
 
     if record is None:
         from processforge_core.executions.model import ExecutionError
@@ -16128,15 +16127,8 @@ def _sql_collection_locked(
     if record.phase == "prepared":
         updated = repository._collect_manual(record, result, failure_reason=reason)
     else:
-        payload = projected_payload(record)
-        if reason is not None:
-            payload["failure_reason"] = reason
-        updated = repository.record_collection(
-            record.key,
-            result,
-            canonical_json(payload),
-            expected_revision=record.revision,
-            generation=record.generation,
+        updated = ExecutionService(repository).record_collection(
+            record, result, failure_reason=reason
         )
     _publish_sql_locked(project_root, repository, record.key.run_id, record.key.task_id)
     return updated
