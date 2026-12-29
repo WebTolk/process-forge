@@ -240,7 +240,20 @@ class ProjectWorkImport:
             len(catalog.handoffs),
             catalog.artifact_count,
         )
-        if expected is not None and plan != expected:
+        # StoreBinding validates its own fields. Dataclass equality alone would
+        # accept True as 1 or 0.0 as 0, even for counts absent from the host row.
+        if expected is not None and (
+            type(expected.binding) is not StoreBinding
+            or type(expected.descriptor) is not str
+            or type(expected.manifest) is not str
+            or type(expected.entities) is not int
+            or type(expected.members) is not int
+            or type(expected.continuations) is not int
+            or type(expected.selections) is not int
+            or type(expected.handoffs) is not int
+            or type(expected.artifacts) is not int
+            or plan != expected
+        ):
             raise MaintenanceError("work_import_plan_mismatch")
 
         # No host callback or file enumeration inside the database transaction.

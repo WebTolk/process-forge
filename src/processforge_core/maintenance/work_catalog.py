@@ -17,7 +17,7 @@ from ..work.cancellation_replay import cancellation_result
 from ..work.import_artifacts import ArtifactGroup, ArtifactRef
 from ..work.import_bindings import SessionSelection
 from ..work.import_continuations import ContinuationRecord
-from ..work.import_records import FullRecord, decode_document
+from ..work.import_records import FullRecord, decode_document, encode_document
 from ..work.import_store import CatalogImport
 from ..work.mutation_codec import document, encode
 from ..work.mutation_model import (
@@ -67,6 +67,13 @@ def _require(ok: object) -> None:
 
 def _version(data: JsonObject) -> None:
     _require(type(data["schema_version"]) is int and data["schema_version"] == 1)
+
+
+def _same_pin(original: JsonObject, current: JsonObject) -> bool:
+    """Keep scalar types inside the pinned definition distinct across publications."""
+    return encode_document(original["process_execution"]) == encode_document(
+        current["process_execution"]
+    )
 
 
 def _check_failure(raw: bytes, start: JsonObject) -> None:
@@ -274,8 +281,8 @@ class WorkCatalog:
                 _require(
                     task["run_id"] == run_id
                     and task.get("session") == initial.get("session")
-                    and task["process_execution"] == initial["process_execution"]
-                    and start["run"]["process_execution"] == pin
+                    and _same_pin(initial, task)
+                    and _same_pin(start["run"], run)
                     and pin["definition"]["id"] == pin["process_id"]
                     and pin["definition"]["version"] == pin["process_version"]
                 )
@@ -409,10 +416,11 @@ class WorkCatalog:
             and self.links[task] == intent["work"]
             and before["id"] == previous["run_id"] == assignment["run_id"] == run_id
             and previous["id"] == task
-            and previous["process_execution"] == assignment["process_execution"]
-            and before["process_execution"] == run["process_execution"]
+            and _same_pin(previous, assignment)
+            and _same_pin(before, run)
             and assignment["status"] == "cancelled"
-            and assignment["result"] == cancellation_result(intent)
+            and canonical_fingerprint(assignment["result"])
+            == canonical_fingerprint(cancellation_result(intent))
         )
         # An applied cancellation explicitly publishes the member status
         # and closes a Run with no remaining work.
