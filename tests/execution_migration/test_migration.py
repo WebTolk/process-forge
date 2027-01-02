@@ -10,7 +10,7 @@ import time
 import tracemalloc
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import IO, Literal
 from unittest.mock import patch
@@ -29,6 +29,7 @@ from processforge_core.database import (
 )
 from processforge_core.executions.model import ExecutionKey, ExecutionRecord
 from processforge_core.executions.projection import canonical_json
+from processforge_core.executions.service import ExecutionService
 from processforge_core.executions.sqlite_repository import SQLiteExecutionRepository
 from processforge_core.maintenance.backup import SQLiteBackupService
 from processforge_core.maintenance.contracts import (
@@ -268,6 +269,42 @@ def test_collection_history_survives_cutover_and_resume(
     assert record.collection == ("collected" if completed else "pending")
     assert harness.resume(plan)["status"] == "ready"
     assert harness.repository.load(record.key) == record
+    assert {path: path.read_bytes() for path in originals} == originals
+
+
+def test_collected_replay_preserves_migrated_dto(harness: Harness) -> None:
+    """Confirm an imported completion before and after projection acknowledgement."""
+    status = harness.status("task")
+    receipt, complete = collection_files(harness.project, status, "exact-project")
+    data = json.loads(status.read_bytes())
+    data.update(exit_code=0, failure_reason="execution activity unknown")
+    status.write_text(json.dumps(data), encoding="utf-8")
+    originals = {path: path.read_bytes() for path in (status, receipt, complete)}
+    plan = harness.service.plan(harness.project)
+    assert plan["status"] == "planned"
+    with patch.object(harness.service, "_verify", side_effect=InterruptedError):
+        assert harness.apply(plan)["blocked"]
+    assert harness.resume(plan)["status"] == "ready"
+
+    repo = harness.repository
+    service = ExecutionService(repo)
+    first = repo.load(ExecutionKey("exact-project", "run", "task", 1))
+    assert first is not None and first.collection == "collected"
+    assert first.revision == 1 and first.projected_revision == 0
+    assert first.payload_json == canonical_json(data)
+    assert service.payload(first)["failure_reason"] is None
+    with patch.object(repo, "record_collection", wraps=repo.record_collection) as write:
+        assert service.record_collection(first, "collected") == first
+        assert repo.dirty_heads() == (("run", "task"),)
+        assert repo.ack_projection(
+            first.key, revision=first.revision, generation=first.generation
+        )
+        fresh = repo.load(first.key)
+        assert fresh is not None and fresh == replace(first, projected_revision=1)
+        for snapshot in (first, fresh):
+            assert service.record_collection(snapshot, "collected") == fresh
+    write.assert_not_called()
+    assert repo.load(first.key) == fresh and repo.dirty_heads() == ()
     assert {path: path.read_bytes() for path in originals} == originals
 
 

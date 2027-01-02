@@ -204,6 +204,7 @@ See [supported actions](action-discovery.md).
 | `src/processforge_core/work/outputs.py` | WorkOutputPolicy for existing output/report paths, waivers, required-output checks and verification fingerprints. |
 | `src/processforge_core/project/detection.py` | ProjectDetectionService for current generic file inventory and existing platform detection rules. |
 | `src/processforge_core/runtime/environment.py` | WorkerEnvironmentPolicy for placeholder expansion, durable explicit environment and launch-only inheritance. |
+| `src/processforge_core/executions/service.py` | ExecutionService checks ownership of observed worker receipts and [collection of the exact attempt](execution-storage.md), including replay after a revision conflict. |
 | `src/processforge_core/maintenance/schema_checks.py` | UpdateSchemaChecks for the existing JSON Schema subset and current schema-file checks with an explicit distribution root. |
 | `src/processforge_core/work/paths.py` | WorkPaths for existing Run, Assignment, artifact, handoff and worker-attempt locations, preserving their distinct ID normalization. |
 | `src/processforge_core/runtime/command.py` | WorkerCommandBuilder for existing sandbox projection and command composition with concrete Core policies. |

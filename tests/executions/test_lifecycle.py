@@ -790,24 +790,75 @@ def test_sql_suffixed_work_supervisor_observes_reserved_attempt(
 
 def test_real_sql_cli_prepare_start_status_collect_and_replay(sql_cli_fixture, capsys):
     """Run the actual SQL-backed CLI lifecycle through collection and replay."""
+    from unittest.mock import patch
+
     import processforge as core
 
     root, repository, args, _driver = sql_cli_fixture
     assert core.command_worker_run_prepare(args) == 0
     planned = repository.load_latest("run", "task")
     assert planned.phase == "prepared" and planned.revision == 2
-    assert core.command_worker_run_start(args) == 0
+    repo = type(repository)
+    with (
+        patch.object(
+            ExecutionService,
+            "observe",
+            autospec=True,
+            side_effect=ExecutionService.observe,
+        ) as observe,
+        patch.object(
+            repo, "apply_observation", autospec=True, side_effect=repo.apply_observation
+        ) as apply,
+    ):
+        assert core.command_worker_run_start(args) == 0
+    proofs = [call.args[1] for call in observe.call_args_list]
+    assert {"process", "exit", "absence"} <= {proof.receipt_kind for proof in proofs}
+    assert proofs == [call.args[1] for call in apply.call_args_list]
     finished = repository.load_latest("run", "task")
     assert finished.phase == "absent" and finished.outcome == "completed"
     status = core._work_paths.worker_run(root, "run", "task")["status"]
     status.write_text('{"status":"running","attempt":999}')
     assert core.command_worker_run_status(args) == 0
     assert core.load_agent_run_state(root, "run", "task")["attempt"] == 1
-    assert core.command_worker_run_collect(args) == 0
+    with patch.object(
+        ExecutionService,
+        "record_collection",
+        autospec=True,
+        side_effect=ExecutionService.record_collection,
+    ) as collect:
+        assert core.command_worker_run_collect(args) == 0
+    collect.assert_called_once()
+    captured = collect.call_args_list[0].args[1]
+    assert captured.key == finished.key
     assert repository.load_latest("run", "task").collection == "collected"
+    saved = repository.load(finished.key)
+    assert saved.revision == captured.revision + 1
     assert core.command_worker_run_collect(args) == 0
+    assert repository.load(finished.key) == saved
     assert "COLLECTED:" in capsys.readouterr().out
     assert not repository.current().records
+
+
+def test_sql_recollect_missing_report_keeps_capture(sql_cli_fixture, capsys):
+    """A missing file on explicit recheck must not downgrade an earlier capture."""
+    import processforge as core
+
+    root, repository, args, _driver = sql_cli_fixture
+    assert core.command_worker_run_prepare(args) == 0
+    assert core.command_worker_run_start(args) == 0
+    assert core.command_worker_run_collect(args) == 0
+    saved = repository.load_latest("run", "task")
+    assert saved.collection == "collected"
+    state = core.load_agent_run_state(root, "run", "task")
+    attempt = (root / state["prepared_input"]["path"]).parent
+    receipt = attempt / "collection-receipt.json"
+    completion = attempt / "collection-complete.json"
+    before = receipt.read_bytes(), completion.read_bytes()
+    (root / ".pf/artifacts/report.md").unlink()
+    assert core.command_worker_run_collect(args) == 1
+    assert "FAIL: receipt_conflict" in capsys.readouterr().out
+    assert repository.load(saved.key) == saved
+    assert (receipt.read_bytes(), completion.read_bytes()) == before
 
 
 @pytest.mark.parametrize("cancel", [False, True])

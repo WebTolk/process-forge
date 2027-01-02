@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable
-from contextlib import AbstractContextManager, suppress
+from contextlib import AbstractContextManager, ExitStack, suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
 from uuid import uuid4
 
-from .model import ExecutionKey, ExecutionRecord
+from .model import ExecutionError, ExecutionKey, ExecutionRecord
 from .ports import ExecutionRepository
 
 PUBLIC_STATUSES = frozenset(
@@ -189,7 +189,14 @@ class ExecutionProjection:
 
     def publish(self, run_id: str, task_id: str, destination: Path) -> bool:
         """Atomically replace the latest DTO, then CAS-ack its exact revision."""
-        with self.task_lock(run_id, task_id):
+        lock = self.task_lock(run_id, task_id)
+        with ExitStack() as stack:
+            try:
+                stack.enter_context(lock)
+            except SystemExit as exc:
+                if getattr(exc, "registry_lock_reason", None) != "contention_timeout":
+                    raise
+                raise ExecutionError("execution_activity_unknown") from exc
             return self._publish_locked(run_id, task_id, destination)
 
     def _publish_locked(self, run_id: str, task_id: str, destination: Path) -> bool:
