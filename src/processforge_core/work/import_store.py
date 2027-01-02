@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import zip_longest
 from types import MappingProxyType
 from typing import Any
@@ -68,7 +68,12 @@ SCHEMAS = (
     handoff_schema(),
     artifact_schema(),
 )
+# The catalog and its operation keep their durable key. The descriptor version
+# identifies the writer contract independently of the catalog layout.
 REHEARSAL_ID = "work-catalog-rehearsal-v5"
+LEGACY_VERSION = 5
+DESCRIPTOR_VERSION = 6
+REHEARSAL_FEATURES = '["work-rehearsal-read-only"]'
 _DDL = frozenset(statement for schema in SCHEMAS for statement in schema.statements)
 _TABLES = frozenset(
     statement.split("(", 1)[0].split()[-1]
@@ -93,6 +98,15 @@ _ORDER = {
     "work_selection_edges": "p,r,ordinal",
     "work_standalone_selection": "p,a",
 }
+
+
+def _features(version: int) -> str:
+    if type(version) is int:
+        if version == DESCRIPTOR_VERSION:
+            return REHEARSAL_FEATURES
+        if version == LEGACY_VERSION:
+            return "[]"
+    raise MutationError("work_import_checkpoint_mismatch")
 
 
 def _work_types(values: Iterable[SqlValue]) -> bool:
@@ -204,6 +218,7 @@ class CatalogImport:
     selections: tuple[SessionSelection, ...] = field(repr=False)
     handoffs: tuple[HandoffRecord, ...] = field(repr=False)
     artifacts: tuple[ArtifactGroup, ...] = field(repr=False)
+    protected_descriptor: str = field(init=False)
     artifact_seals: Mapping[tuple[str, str], ArtifactSeal] = field(
         init=False, repr=False, compare=False
     )
@@ -287,6 +302,16 @@ class CatalogImport:
         object.__setattr__(self, "handoff_hashes", MappingProxyType(handoffs))
         object.__setattr__(self, "record_hashes", MappingProxyType(result))
         object.__setattr__(self, "selection_hashes", MappingProxyType(selections))
+        # Pin the writer contract once, outside the target transaction. The
+        # original descriptor still identifies the same kit for v5 readback.
+        protected = encode(
+            {
+                "descriptor": self.descriptor,
+                "version": DESCRIPTOR_VERSION,
+                "required_features": REHEARSAL_FEATURES,
+            }
+        )
+        object.__setattr__(self, "protected_descriptor", digest(protected))
 
     @property
     def artifact_count(self) -> int:
@@ -295,8 +320,11 @@ class CatalogImport:
 
     def operation_payloads(self) -> tuple[Encoded, Encoded]:
         """Bind the import request and its receipt to this exact catalog."""
+        return self._payloads(self.protected_descriptor)
+
+    def _payloads(self, descriptor: str) -> tuple[Encoded, Encoded]:
         return (
-            encode({"descriptor": self.descriptor, "manifest": self.manifest}),
+            encode({"descriptor": descriptor, "manifest": self.manifest}),
             encode(
                 {
                     "entities": len(self.entities),
@@ -314,18 +342,22 @@ def has_rehearsal(sql: SqlSession) -> bool:
     """Fence a damaged restore while any independent rehearsal marker remains."""
     # The operation primary key survives losing even the checkpoint and bodies.
     # An ordinary client can reuse the ID, but cannot claim the import origin.
+    # Keep both storage classes searchable by the unmodified primary key.
+    keys = (
+        "work-catalog-rehearsal-v1",
+        "work-catalog-rehearsal-v2",
+        "work-catalog-rehearsal-v3",
+        "work-catalog-rehearsal-v4",
+        REHEARSAL_ID,
+    )
     if (
         one(
             sql,
-            "SELECT 1 FROM work_operations WHERE operation_id IN (?,?,?,?,?) "
+            "SELECT 1 FROM work_operations WHERE operation_id IN (?,?,?,?,?,"
+            "CAST(? AS BLOB),CAST(? AS BLOB),CAST(? AS BLOB),"
+            "CAST(? AS BLOB),CAST(? AS BLOB)) "
             "AND origin='legacy_import' LIMIT 1",
-            (
-                "work-catalog-rehearsal-v1",
-                "work-catalog-rehearsal-v2",
-                "work-catalog-rehearsal-v3",
-                "work-catalog-rehearsal-v4",
-                REHEARSAL_ID,
-            ),
+            keys + keys,
         )
         is not None
     ):
@@ -428,11 +460,12 @@ def _receipt(
     entities: int,
     members: int,
     fingerprint: str,
+    version: int,
 ) -> Row:
     return dict(
         project_id=binding.project_id,
         migration_id=REHEARSAL_ID,
-        descriptor_version=5,
+        descriptor_version=version,
         descriptor_hash=descriptor,
         source_manifest_hash=manifest,
         source_generation=binding.generation,
@@ -447,7 +480,7 @@ def _receipt(
     )
 
 
-def _state(binding: StoreBinding, descriptor: str, entities: int) -> Row:
+def _state(binding: StoreBinding, descriptor: str, entities: int, version: int) -> Row:
     populated = bool(entities)
     return dict(
         project_id=binding.project_id,
@@ -459,7 +492,7 @@ def _state(binding: StoreBinding, descriptor: str, entities: int) -> Row:
         next_change_seq=entities + 2 if populated else 1,
         active_coverage="complete",
         protocol_version=1,
-        required_features="[]",
+        required_features=_features(version),
         migration_id=REHEARSAL_ID,
         plan_hash=descriptor,
     )
@@ -475,13 +508,13 @@ def _check_seal(sql: SqlSession, state: Row, proof: RecordProof | HandoffProof) 
         proof.entities,
         proof.members,
         proof.verification_hash,
+        proof.descriptor_version,
     )
-    if (
-        not _work_types(state.values())
-        or state != _state(proof.binding, proof.descriptor, proof.entities)
-        or not _same_rows(
-            rows(sql, "SELECT * FROM work_migrations LIMIT 2", ()), (expected,)
-        )
+    expected_state = _state(
+        proof.binding, proof.descriptor, proof.entities, proof.descriptor_version
+    )
+    if not _same_rows((state,), (expected_state,)) or not _same_rows(
+        rows(sql, "SELECT * FROM work_migrations LIMIT 2", ()), (expected,)
     ):
         raise MutationError("work_import_checkpoint_mismatch")
 
@@ -499,6 +532,7 @@ class RecordProof:
     projection_hash: str | None
     entities: int
     members: int
+    descriptor_version: int = LEGACY_VERSION
 
     def read(
         self, sql: SqlSession, state: Row, *, sequence: int | None = None
@@ -551,6 +585,7 @@ class HandoffProof:
     members: int
     body_hash: str
     runs: tuple[tuple[str, RecordProof | None], ...]
+    descriptor_version: int = LEGACY_VERSION
 
     def read(self, sql: SqlSession, state: Row) -> dict[str, Any]:
         """Resolve explicit links under the same snapshot, without issuing a lease."""
@@ -660,25 +695,51 @@ class ImportCheckpoint:
     sql: SqlSession
     binding: StoreBinding
     source: CatalogImport
+    descriptor_version: int = DESCRIPTOR_VERSION
+
+    @property
+    def _descriptor(self) -> str:
+        if self.descriptor_version == LEGACY_VERSION:
+            return self.source.descriptor
+        return self.source.protected_descriptor
 
     def inspect(self, *, restored: bool) -> str | None:
         """Require a byte-verified fresh restore or one exact completed import."""
+        _, verified = self.inspect_with_version(restored=restored)
+        return verified
+
+    def inspect_with_version(self, *, restored: bool) -> tuple[int, str | None]:
+        """Resolve the descriptor version and verification hash in one snapshot."""
         _schema(self.sql)
         saved = rows(self.sql, "SELECT * FROM work_migrations LIMIT 2", ())
         if not saved:
             _require_empty(self.sql, _TABLES)
             if not restored:
                 raise MutationError("work_import_restore_mismatch")
-            return None
-        fingerprint = self._verify()
-        if not _same_rows(saved, (self._receipt(fingerprint),)):
+            return DESCRIPTOR_VERSION, None
+        # A version selects the expected values, never permission to write.
+        version = saved[0]["descriptor_version"]
+        if len(saved) != 1 or type(version) is not int:
             raise MutationError("work_import_checkpoint_mismatch")
-        return fingerprint
+        checkpoint = replace(self, descriptor_version=version)
+        fingerprint = checkpoint._verify()
+        if not _same_rows(saved, (checkpoint._receipt(fingerprint),)):
+            raise MutationError("work_import_checkpoint_mismatch")
+        return version, fingerprint
 
     def initialize(self) -> MutationPlan | None:
         """Seed the isolated catalog, including the valid empty catalog case."""
+        if (
+            type(self.descriptor_version) is not int
+            or self.descriptor_version != DESCRIPTOR_VERSION
+        ):
+            raise MutationError("work_import_plan_mismatch")
         binding, source = self.binding, self.source
-        insert(self.sql, "work_state", _state(binding, source.descriptor, 0))
+        insert(
+            self.sql,
+            "work_state",
+            _state(binding, self._descriptor, 0, self.descriptor_version),
+        )
         write(
             self.sql,
             "INSERT INTO work_selection_state VALUES(?,1,1)",
@@ -711,18 +772,22 @@ class ImportCheckpoint:
     def _receipt(self, fingerprint: str) -> Row:
         return _receipt(
             self.binding,
-            self.source.descriptor,
+            self._descriptor,
             self.source.manifest,
             len(self.source.entities),
             len(self.source.members),
             fingerprint,
+            self.descriptor_version,
         )
 
     def _verify_operation(self) -> None:
         """Check the sequence, read-only markers and single applied import."""
         populated = bool(self.source.entities)
         expected = _state(
-            self.binding, self.source.descriptor, len(self.source.entities)
+            self.binding,
+            self._descriptor,
+            len(self.source.entities),
+            self.descriptor_version,
         )
         if not _same_rows(
             rows(self.sql, "SELECT * FROM work_state LIMIT 2", ()), (expected,)
@@ -731,7 +796,7 @@ class ImportCheckpoint:
         if not populated:
             _require_empty(self.sql, {"work_operations", "work_operation_state"})
             return
-        request, receipt = self.source.operation_payloads()
+        request, receipt = self.source._payloads(self._descriptor)
         request_hash = digest(request)
         request_body = request.body.decode("utf-8")
         operation: Row = dict(
