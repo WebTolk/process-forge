@@ -21,6 +21,7 @@ from .import_bindings import insert_selection
 from .import_continuations import insert_continuations
 from .import_records import insert_records
 from .import_store import (
+    REHEARSAL_FEATURES,
     ArtifactProof,
     CatalogImport,
     HandoffProof,
@@ -180,7 +181,7 @@ class SqlWorkRepository:
             or state["readiness"] != "ready"
             or state["active_coverage"] != "complete"
             or number(state, "protocol_version") != 1
-            or state["required_features"] != "[]"
+            or state["required_features"] not in ("[]", REHEARSAL_FEATURES)
             or selection is None
             or number(selection, "coverage_complete") != 1
             or number(selection, "catalog_revision") != state["catalog_revision"]
@@ -472,15 +473,26 @@ class SqlWorkRepository:
         Only the maintenance owner verifies backup provenance and file identity.
         No schema installation, external callbacks or file reads occur here.
         """
-        operation = self._database.transaction if apply else self._database.read
+        _, verified = self.rehearse_import_with_version(
+            source, restored=restored, apply=apply
+        )
+        return verified
+
+    def rehearse_import_with_version(
+        self, source: CatalogImport, *, restored: bool, apply: bool
+    ) -> tuple[int, str | None]:
+        """Return the descriptor version and verification hash for this rehearsal."""
+        # A committed target can only be reconciled, even on an apply retry.
+        write_new = apply and restored
+        operation = self._database.transaction if write_new else self._database.read
         with operation() as sql:
             checkpoint = ImportCheckpoint(sql, self._binding, source)
-            saved = checkpoint.inspect(restored=restored)
+            version, saved = checkpoint.inspect_with_version(restored=restored)
             if saved is not None:
                 self._state(sql)
-                return saved
-            if not apply:
-                return None
+                return version, saved
+            if not write_new:
+                return version, None
             initial = checkpoint.initialize()
             if initial is not None:
                 self._apply(sql, initial, importing=True)
@@ -495,7 +507,7 @@ class SqlWorkRepository:
                 _, _, seq, _ = source.selection_hashes[selection.session_id]
                 insert_selection(sql, self._binding, selection, seq)
             self._state(sql)
-            return checkpoint.finish()
+            return version, checkpoint.finish()
 
     def _check_proof(self, proof: RecordProof) -> None:
         if (
@@ -544,9 +556,12 @@ class SqlWorkRepository:
     def _writable(self, sql: SqlSession) -> Row:
         state = self._state(sql)
         if (
-            state["migration_id"] is not None
+            state["required_features"] != "[]"
+            or state["migration_id"] is not None
             or state["plan_hash"] is not None
             or has_rehearsal(sql)
+            # An archived session selection can outlive the other evidence.
+            or one(sql, "SELECT 1 FROM work_bindings LIMIT 1", ()) is not None
         ):
             raise MutationError("work_import_read_only")
         return state
@@ -639,7 +654,6 @@ class SqlWorkRepository:
         # This slice has no supported invariant path for these capabilities.
         # Refuse even preexisting records rather than leave their semantics stale.
         for table, column in (
-            ("work_bindings", "project_id"),
             ("work_scope_reservations", "project_id"),
             ("work_health", "project_id"),
             ("work_valid_pending_edges", "p"),

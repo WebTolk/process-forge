@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import yaml
@@ -20,6 +20,7 @@ from ..executions.schema import EXECUTION_SCHEMA
 from ..executions.sqlite_repository import SQLiteExecutionRepository
 from ..work.import_artifacts import ArtifactSeal
 from ..work.import_store import (
+    LEGACY_VERSION,
     REHEARSAL_ID,
     SCHEMAS,
     ArtifactProof,
@@ -84,6 +85,7 @@ class WorkImportReceipt:
 
     _handoffs: Mapping[str, tuple[str, tuple[str, ...]]] = field(repr=False, hash=False)
     _artifacts: Mapping[tuple[str, str], ArtifactSeal] = field(repr=False, hash=False)
+    _descriptor_version: int = field(default=LEGACY_VERSION, repr=False)
 
     def proof(self, key: EntityKey) -> RecordProof:
         """Pin one full record and any compact projection for later offline reads."""
@@ -100,6 +102,7 @@ class WorkImportReceipt:
             projection,
             self.plan.entities,
             self.plan.members,
+            self._descriptor_version,
         )
 
     def handoff_proof(self, handoff_id: str) -> HandoffProof:
@@ -121,6 +124,7 @@ class WorkImportReceipt:
             self.plan.members,
             body,
             tuple(runs),
+            self._descriptor_version,
         )
 
     def artifact_proof(self, kind: str, owner_id: str) -> ArtifactProof:
@@ -214,7 +218,8 @@ class ProjectWorkImport:
         permit = self._permit()
         binding = permit.binding
         source = inventory(permit.project)
-        descriptor = _hash(
+        # Retain the exact v5 identity for verifying previously sealed copies.
+        original = _hash(
             (
                 REHEARSAL_ID,
                 str(permit.project),
@@ -228,10 +233,10 @@ class ProjectWorkImport:
                 source.fingerprint,
             )
         )
-        catalog = WorkCatalog(permit.project, binding, source).prepare(descriptor)
+        catalog = WorkCatalog(permit.project, binding, source).prepare(original)
         plan = WorkImportPlan(
             binding,
-            descriptor,
+            catalog.protected_descriptor,
             source.fingerprint,
             len(catalog.entities),
             len(catalog.members),
@@ -252,7 +257,7 @@ class ProjectWorkImport:
             or type(expected.selections) is not int
             or type(expected.handoffs) is not int
             or type(expected.artifacts) is not int
-            or plan != expected
+            or (plan != expected and replace(plan, descriptor=original) != expected)
         ):
             raise MaintenanceError("work_import_plan_mismatch")
 
@@ -264,6 +269,8 @@ class ProjectWorkImport:
         if inventory(permit.backup) != source:
             raise MaintenanceError("work_import_backup_mismatch")
         repository, restored = _target(permit, source.store_hash)
+        if restored and expected is not None and expected.descriptor != plan.descriptor:
+            raise MaintenanceError("work_import_plan_mismatch")
         return plan, catalog, repository, restored
 
     def _run(
@@ -271,9 +278,13 @@ class ProjectWorkImport:
     ) -> tuple[WorkImportPlan, WorkImportReceipt | None]:
         try:
             plan, catalog, repository, restored = self._prepare(expected)
-            verified = repository.rehearse_import(
+            version, verified = repository.rehearse_import_with_version(
                 catalog, restored=restored, apply=apply
             )
+            if version == LEGACY_VERSION:
+                plan = replace(plan, descriptor=catalog.descriptor)
+            if expected is not None and plan.descriptor != expected.descriptor:
+                raise MaintenanceError("work_import_plan_mismatch")
             if verified is None:
                 return plan, None
             return plan, WorkImportReceipt(
@@ -283,6 +294,7 @@ class ProjectWorkImport:
                 catalog.selection_hashes,
                 catalog.handoff_hashes,
                 catalog.artifact_seals,
+                version,
             )
         except MaintenanceError as error:
             if error.code.startswith("workplace_import_"):
