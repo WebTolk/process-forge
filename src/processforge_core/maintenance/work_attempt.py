@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..database import (
+    STORE_ENVELOPE_DDL,
     Database,
     DatabaseError,
     SchemaDefinition,
@@ -40,22 +41,26 @@ WORK_ATTEMPT_SCHEMA = SchemaDefinition(
 
 
 def _schema(sql: SqlSession) -> None:
-    version = sql.fetch_one(
-        SqlStatement(
-            "SELECT version,checksum FROM pf_schema_versions WHERE namespace=?",
-            (_NAMESPACE,),
-        )
+    schema = WORK_ATTEMPT_SCHEMA
+    lookup = SqlStatement(
+        "SELECT namespace,version,checksum FROM pf_schema_versions "
+        "WHERE namespace IN (?,CAST(? AS BLOB)) LIMIT 2",
+        (_NAMESPACE, _NAMESPACE),
     )
+    with sql.stream(lookup) as rows:
+        versions = tuple(rows)
     objects = SqlStatement(
-        "SELECT sql FROM sqlite_master WHERE lower(tbl_name)=? AND sql IS NOT NULL",
+        "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND "
+        "lower(tbl_name) IN (?, 'pf_store_meta', 'pf_schema_versions') ORDER BY sql",
         (_NAMESPACE,),
     )
     with sql.stream(objects) as rows:
         physical = tuple(row[0] for row in rows)
     if (
-        version is None
-        or version.values != (WORK_ATTEMPT_SCHEMA.version, WORK_ATTEMPT_SCHEMA.checksum)
-        or physical != _DDL
+        physical != tuple(sorted((*STORE_ENVELOPE_DDL, *_DDL)))
+        or len(versions) != 1
+        or type(versions[0]["version"]) is not int
+        or versions[0].values != (schema.namespace, schema.version, schema.checksum)
     ):
         raise MaintenanceError("work_attempt_schema_unsupported")
 
@@ -127,13 +132,19 @@ class WorkImportAttempt:
         try:
             with self.host.transaction() as sql:
                 _schema(sql)
-                row = sql.fetch_one(
-                    SqlStatement(
-                        "SELECT * FROM host_work_attempts "
-                        "WHERE project_id=? OR attempt_id=? OR store_id=?",
-                        key,
-                    )
+                # SQLite UNIQUE distinguishes TEXT from the same bytes in a BLOB.
+                # Either form blocks registration. Only one exact row can confirm.
+                lookup = SqlStatement(
+                    "SELECT * FROM host_work_attempts "
+                    "WHERE project_id IN (?,CAST(? AS BLOB)) "
+                    "OR attempt_id IN (?,CAST(? AS BLOB)) "
+                    "OR store_id IN (?,CAST(? AS BLOB)) LIMIT 2",
+                    tuple(value for value in key for _ in range(2)),
                 )
+                with sql.stream(lookup) as matches:
+                    row = next(matches, None)
+                    if next(matches, None) is not None:
+                        raise MaintenanceError("work_attempt_conflict")
                 if receipt is None:
                     if row is not None:
                         raise MaintenanceError("work_attempt_conflict")
@@ -144,7 +155,14 @@ class WorkImportAttempt:
                         )
                     )
                     return
-                if row is None or row.values[:-1] != expected:
+                # A REAL counter can compare equal to an integer in Python.
+                if (
+                    row is None
+                    or type(row["generation"]) is not int
+                    or type(row["entities"]) is not int
+                    or type(row["members"]) is not int
+                    or row.values[:-1] != expected
+                ):
                     raise MaintenanceError("work_attempt_conflict")
                 saved = row["verification_hash"]
                 if saved is None:

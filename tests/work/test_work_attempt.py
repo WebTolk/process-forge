@@ -111,6 +111,8 @@ def test_lost_registration_reply_never_populates_a_blank_target(tmp_path: Path) 
             attempt.start(plan)
     rows = _records(attempt.host)
     assert len(rows) == 1 and rows[0][-1] is None
+    with pytest.raises(MaintenanceError, match="^work_import_plan_mismatch$"):
+        attempt.recover(replace(plan, continuations=False))
     with pytest.raises(MaintenanceError, match="work_attempt_unconfirmed"):
         attempt.recover(plan)
     for candidate in (attempt, replace(attempt, attempt_id="0" * 32)):
@@ -140,10 +142,22 @@ def test_commit_before_host_confirmation_is_recoverable(tmp_path: Path) -> None:
     with patch.object(WorkImportAttempt, "_record", interrupt):
         with pytest.raises(InterruptedError):
             attempt.start(plan)
-    assert _records(attempt.host)[0][-1] is None
+    reopened = replace(attempt, host=_host(tmp_path / "office"))
+    (pending,) = _records(reopened.host)
+    assert pending[-1] is None
+    other = replace(plan.binding, generation=plan.binding.generation + 1)
     with patch.object(ProjectWorkImport, "apply", side_effect=AssertionError):
-        receipt = attempt.recover(plan)
-    assert _records(attempt.host)[0][-1] == receipt.verification_hash
+        for changed in (
+            replace(plan, artifacts=False),
+            replace(plan, members=plan.members + 1),
+            replace(plan, binding=other),
+        ):
+            with pytest.raises(MaintenanceError, match="^work_import_plan_mismatch$"):
+                reopened.recover(changed)
+            assert _records(reopened.host) == [pending]
+        receipt = reopened.recover(plan)
+        assert reopened.recover(plan) == receipt
+    assert _records(reopened.host) == [(*pending[:-1], receipt.verification_hash)]
     assert project.inspect(plan) == receipt
 
 

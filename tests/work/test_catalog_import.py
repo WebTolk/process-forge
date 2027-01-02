@@ -770,6 +770,49 @@ def test_published_numeric_strings_survive_import(tmp_path: Path) -> None:
     )
 
 
+def _check_pinned_history(permit: WorkImportPermit, folder: Path) -> None:
+    """Keep both local checksums valid while changing only a pinned scalar type."""
+    import yaml
+
+    from processforge_core.process_execution import canonical_fingerprint
+    from processforge_core.work.start_intent import fingerprint
+
+    start = folder / "start-intent.json"
+    cancel = next(folder.glob("cancellation-*.yaml"))
+    for source, applied, key, digest, value in (
+        (start, folder / "start-applied.json", "run", fingerprint, True),
+        (
+            cancel,
+            cancel.with_suffix(".applied.json"),
+            "before_run",
+            canonical_fingerprint,
+            1.0,
+        ),
+    ):
+        raw = source.read_bytes()
+        saved = applied.read_bytes()
+        intent = json.loads(raw) if source == start else yaml.safe_load(raw)
+        receipt = json.loads(saved)
+        original = intent.pop("checksum")
+        assert original == receipt["checksum"] == digest(intent)
+        definition = intent[key]["process_execution"]["definition"]
+        assert type(definition["schema_version"]) is int
+        assert definition["schema_version"] == value
+        definition["schema_version"] = value
+        checksum = digest(intent)
+        assert checksum != receipt["checksum"]
+        intent["checksum"] = receipt["checksum"] = checksum
+        backup = permit.backup / folder.relative_to(permit.project)
+        for root in (folder, backup):
+            (root / source.name).write_text(json.dumps(intent), encoding="utf-8")
+            (root / applied.name).write_text(json.dumps(receipt), encoding="utf-8")
+        with pytest.raises(MaintenanceError, match="^work_import_invalid_catalog$"):
+            ProjectWorkImport(lambda: permit).plan()
+        for root in (folder, backup):
+            (root / source.name).write_bytes(raw)
+            (root / applied.name).write_bytes(saved)
+
+
 def test_publication_session_and_continuations(tmp_path: Path) -> None:
     """Import real published Work and verify precise links without resuming it."""
     import processforge as core
@@ -778,6 +821,7 @@ def test_publication_session_and_continuations(tmp_path: Path) -> None:
 
     from processforge_core.agents.process_events import ProcessEventRecorder
     from processforge_core.composition import bind_process_events
+    from processforge_core.maintenance.work_evidence import frozen_contract
     from processforge_core.process_execution import ProcessExecutionService
     from processforge_core.work.continuation import ContinuationService
 
@@ -902,6 +946,24 @@ def test_publication_session_and_continuations(tmp_path: Path) -> None:
     rejected(ended, "result", "status", value="done")
     rejected(cancelled / "run.yaml", "status", value="in_progress")
     rejected(cancelled / "run.yaml", "tasks", 0, "status", value="in_progress")
+    _check_pinned_history(permit, cancelled)
+
+    # A parsed scope must still agree with the signed contract, including types.
+    scope_copy = yaml.safe_load(capsule.read_bytes())
+    check = partial(
+        frozen_contract,
+        project,
+        binding.project_id,
+        yaml.safe_load(run.read_bytes()),
+        yaml.safe_load(task.read_bytes()),
+        scope_copy,
+        started["context"]["checksum"],
+    )
+    assert check() is not None
+    assert scope_copy["scope"]["ownership"]["writer"] is True
+    scope_copy["scope"]["ownership"]["writer"] = 1
+    assert scope_copy["scope"] == scope_copy["execution_contract"]["scope"]
+    assert check() is None
     assert job.plan() == plan
     receipt = job.apply(plan)
     assert receipt == job.apply(plan)
