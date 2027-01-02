@@ -22,7 +22,25 @@ def _string_ids(value: object) -> bool:
 def _matches_pin(run_pin: JsonObject, capsule: JsonObject) -> bool:
     """Check the provenance copied at publication, without opening today's snapshot."""
     pin = capsule.get("process_execution")
-    if not isinstance(pin, dict):
+    context = capsule.get("context")
+    snapshot = capsule.get("context_snapshot")
+    # Work readers require an explicit list even for an empty selection.
+    if (
+        type(capsule.get("schema_version")) is not int
+        or capsule["schema_version"] != 1
+        or not isinstance(pin, dict)
+        or not isinstance(context, dict)
+        or not isinstance(context.get("selected_resource_ids"), list)
+        or not isinstance(snapshot, dict)
+    ):
+        return False
+    # Preserve every recorded creation state, independent of current readiness.
+    if snapshot.get("freshness_at_creation") not in (
+        "fresh",
+        "fresh_with_updates",
+        "stale",
+        "broken",
+    ):
         return False
     for field in (
         "process_id",
@@ -35,7 +53,7 @@ def _matches_pin(run_pin: JsonObject, capsule: JsonObject) -> bool:
         if not isinstance(value, str) or not value or pin.get(field) != value:
             return False
     snapshot_id = pin["snapshot_id"]
-    if capsule.get("context", {}).get("snapshot_id", snapshot_id) != snapshot_id:
+    if context.get("snapshot_id", snapshot_id) != snapshot_id:
         return False
     # The separate capsule writer also records the raw (unqualified) digest.
     checksum = pin["snapshot_checksum"]

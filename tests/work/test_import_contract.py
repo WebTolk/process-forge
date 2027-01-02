@@ -396,6 +396,76 @@ def _resource_capsule(
     return capsule
 
 
+@pytest.mark.parametrize("operation", ["plan", "apply", "start", "recover"])
+def test_empty_selection_requires_context(
+    tmp_path: Path, publication: _Publication, operation: str
+) -> None:
+    capsule = _resource_capsule(publication, [])
+    if operation != "plan":
+        # Approve the same empty selection before removing just its context.
+        _seal(publication, capsule)
+    del capsule["context"]
+    _reject(tmp_path, publication, operation, capsule)
+
+
+@pytest.mark.parametrize("empty_map", [False, True])
+def test_empty_selection_requires_explicit_list(
+    tmp_path: Path, publication: _Publication, empty_map: bool
+) -> None:
+    capsule = _resource_capsule(publication, [])
+    if empty_map:
+        capsule["context"] = {}
+    else:
+        del capsule["context"]["selected_resource_ids"]
+    _reject(tmp_path, publication, "plan", capsule)
+
+
+@pytest.mark.parametrize("version", [None, True, 1.0, 2])
+def test_pinned_capsule_requires_v1_envelope(
+    tmp_path: Path, publication: _Publication, version: object
+) -> None:
+    capsule = _resource_capsule(publication, [])
+    if version is None:
+        del capsule["schema_version"]
+    else:
+        capsule["schema_version"] = version
+    _reject(tmp_path, publication, "plan", capsule)
+
+
+@pytest.mark.parametrize("status", [None, "unknown", []])
+def test_snapshot_requires_creation_status(
+    tmp_path: Path, publication: _Publication, status: object
+) -> None:
+    capsule = _resource_capsule(publication, [])
+    snapshot = capsule["context_snapshot"]
+    if status is None:
+        del snapshot["freshness_at_creation"]
+    else:
+        snapshot["freshness_at_creation"] = status
+    _reject(tmp_path, publication, "plan", capsule)
+
+
+@pytest.mark.parametrize(
+    ("status", "copy_id"),
+    [
+        ("fresh", True),
+        ("fresh", False),
+        ("fresh_with_updates", True),
+        ("stale", True),
+        ("broken", True),
+    ],
+)
+def test_empty_selection_replays_with_recorded_freshness(
+    tmp_path: Path, publication: _Publication, status: str, copy_id: bool
+) -> None:
+    capsule = _resource_capsule(publication, [])
+    capsule["context_snapshot"]["freshness_at_creation"] = status
+    if not copy_id:
+        del capsule["context"]["snapshot_id"]
+    _seal(publication, capsule)
+    _replay_publication(tmp_path, publication, via_host=True)
+
+
 @pytest.mark.parametrize("operation", ["plan", "apply", "start"])
 @pytest.mark.parametrize(
     ("field", "value"),
